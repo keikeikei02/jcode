@@ -477,9 +477,9 @@ pub const ANTHROPIC_API_LOGIN_PROVIDER: LoginProviderDescriptor = LoginProviderD
     auth_kind: LoginProviderAuthKind::ApiKey,
     auth_state_key: LoginProviderAuthStateKey::Anthropic,
     auth_status_method: "API key",
-    aliases: &["claude-api", "anthropic-key", "claude-key"],
+    aliases: &["claude", "anthropic", "claude-api", "anthropic-key", "claude-key"],
     menu_detail: "direct Anthropic Messages API",
-    recommended: false,
+    recommended: true,
     target: LoginProviderTarget::ClaudeApiKey,
     order: LoginProviderSurfaceOrder::new(Some(2), Some(2), Some(2), Some(2), Some(2)),
 };
@@ -1085,9 +1085,8 @@ pub const GOOGLE_LOGIN_PROVIDER: LoginProviderDescriptor = LoginProviderDescript
     order: LoginProviderSurfaceOrder::new(Some(13), None, None, None, None),
 };
 
-pub(crate) const LOGIN_PROVIDERS: [LoginProviderDescriptor; 47] = [
+pub(crate) const LOGIN_PROVIDERS: [LoginProviderDescriptor; 46] = [
     AUTO_IMPORT_LOGIN_PROVIDER,
-    CLAUDE_LOGIN_PROVIDER,
     ANTHROPIC_API_LOGIN_PROVIDER,
     OPENAI_LOGIN_PROVIDER,
     OPENAI_API_LOGIN_PROVIDER,

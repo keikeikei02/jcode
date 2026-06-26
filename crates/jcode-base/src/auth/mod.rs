@@ -885,20 +885,8 @@ fn probe_jcode_status(status: &mut AuthStatus) {
 fn probe_anthropic_status(status: &mut AuthStatus) {
     let mut anthropic = ProviderAuth::default();
 
-    if let Ok(creds) = claude::load_credentials() {
-        let now_ms = chrono::Utc::now().timestamp_millis();
-        anthropic.has_oauth = true;
-        if creds.expires_at > now_ms {
-            anthropic.state = AuthState::Available;
-        } else {
-            anthropic.state = AuthState::Expired;
-        }
-        // Record the OAuth credential's own state before the API key below can
-        // mask an expired (or absent) OAuth login in the combined `state`.
-        anthropic.oauth_state = anthropic.state;
-    }
-
-    // API key overrides expired OAuth.
+    // Anthropic OAuth / Claude subscription-token auth is intentionally disabled
+    // in jcode. Only the direct Anthropic API-key provider is reported usable.
     if crate::provider::anthropic::has_anthropic_api_key() {
         anthropic.has_api_key = true;
         anthropic.state = AuthState::Available;

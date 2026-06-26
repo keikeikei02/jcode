@@ -128,16 +128,17 @@ impl AuthRoute {
     pub fn parse(token: &str) -> Option<Self> {
         let token = token.trim().strip_suffix(':').unwrap_or(token.trim());
         match token.trim().to_ascii_lowercase().as_str() {
-            // Anthropic / Claude -- OAuth / subscription.
-            "claude" | "anthropic" | "claude-oauth" | "anthropic-oauth" => {
-                Some(Self::anthropic(AuthMode::Oauth))
-            }
-            // Anthropic / Claude -- direct API key.
+            // Anthropic / Claude -- direct API key only. Anthropic OAuth /
+            // Claude subscription-token routing is intentionally disabled in
+            // jcode; do not parse `claude-oauth` / `anthropic-oauth` as a
+            // usable credential route.
             //
-            // Bare `api-key` historically resolves to Anthropic in the route
-            // vocabulary (see `ModelRouteApiMethod::parse`), so keep that.
-            "claude-api" | "anthropic-api" | "anthropic-api-key" | "claude-api-key"
-            | "anthropic-key" | "claude-key" | "api-key" => Some(Self::anthropic(AuthMode::ApiKey)),
+            // Bare `claude` / `anthropic` now resolve to the API-key path so
+            // existing provider selections never pull in subscription OAuth.
+            "claude" | "anthropic" | "claude-api" | "anthropic-api" | "anthropic-api-key"
+            | "claude-api-key" | "anthropic-key" | "claude-key" | "api-key" => {
+                Some(Self::anthropic(AuthMode::ApiKey))
+            }
             // OpenAI -- OAuth / ChatGPT-Codex login.
             "openai" | "openai-oauth" => Some(Self::openai(AuthMode::Oauth)),
             // OpenAI -- direct API key.
@@ -256,8 +257,7 @@ pub fn runtime_env_pinned_mode(provider: DualAuthProvider) -> Option<AuthMode> {
 mod tests {
     use super::*;
 
-    const ALL_ROUTES: [AuthRoute; 4] = [
-        AuthRoute::anthropic(AuthMode::Oauth),
+    const ALL_PARSEABLE_ROUTES: [AuthRoute; 3] = [
         AuthRoute::anthropic(AuthMode::ApiKey),
         AuthRoute::openai(AuthMode::Oauth),
         AuthRoute::openai(AuthMode::ApiKey),
@@ -265,7 +265,7 @@ mod tests {
 
     #[test]
     fn every_vocabulary_string_round_trips_back_to_the_same_route() {
-        for route in ALL_ROUTES {
+        for route in ALL_PARSEABLE_ROUTES {
             for token in [
                 route.runtime_provider_key(),
                 route.route_api_method(),
@@ -290,10 +290,7 @@ mod tests {
 
     #[test]
     fn parse_is_case_and_whitespace_insensitive() {
-        assert_eq!(
-            AuthRoute::parse("  Claude-OAuth "),
-            Some(AuthRoute::anthropic(AuthMode::Oauth))
-        );
+        assert_eq!(AuthRoute::parse("  Claude-OAuth "), None);
         assert_eq!(
             AuthRoute::parse("ANTHROPIC-API-KEY"),
             Some(AuthRoute::anthropic(AuthMode::ApiKey))
@@ -301,14 +298,14 @@ mod tests {
     }
 
     #[test]
-    fn bare_provider_aliases_pin_oauth() {
+    fn bare_provider_aliases_do_not_pin_anthropic_oauth() {
         assert_eq!(
             AuthRoute::parse("claude").map(|r| r.mode),
-            Some(AuthMode::Oauth)
+            Some(AuthMode::ApiKey)
         );
         assert_eq!(
             AuthRoute::parse("anthropic").map(|r| r.mode),
-            Some(AuthMode::Oauth)
+            Some(AuthMode::ApiKey)
         );
         assert_eq!(
             AuthRoute::parse("openai").map(|r| r.mode),
@@ -321,7 +318,7 @@ mod tests {
         // The whole point: route-vocabulary strings and runtime-env strings for
         // the same concept resolve to the same structured route.
         for (a, b) in [
-            ("claude", "claude-oauth"),
+            ("claude", "anthropic-api-key"),
             ("claude-api", "anthropic-api-key"),
             ("openai", "openai-oauth"),
             ("openai-api", "openai-api-key"),
@@ -344,6 +341,8 @@ mod tests {
             "bedrock",
             "jcode",
             "nonsense",
+            "claude-oauth",
+            "anthropic-oauth",
         ] {
             assert_eq!(AuthRoute::parse(token), None, "{token:?} must be None");
         }
@@ -359,10 +358,10 @@ mod tests {
                 "{token:?} must not pin a credential",
             );
         }
-        // Explicit credential prefixes still pin.
+        // Anthropic OAuth credential prefixes are disabled.
         assert_eq!(
             AuthRoute::parse_explicit_credential_prefix("claude-oauth:"),
-            Some(AuthRoute::anthropic(AuthMode::Oauth))
+            None
         );
         assert_eq!(
             AuthRoute::parse_explicit_credential_prefix("claude-api:"),
@@ -414,7 +413,7 @@ mod tests {
         // The route-vocabulary parser (`ModelRouteApiMethod`) must agree with the
         // canonical auth-mode parser for every dual-auth route, so routing and
         // billing never disagree about OAuth-vs-API-key.
-        for route in ALL_ROUTES {
+        for route in ALL_PARSEABLE_ROUTES {
             let parsed = ModelRouteApiMethod::parse(route.route_api_method());
             assert_eq!(
                 parsed,
