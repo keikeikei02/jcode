@@ -69,6 +69,11 @@ enum SubagentOutputMode {
     /// Return the final answer plus a human-readable transcript similar to what
     /// a user would inspect: roles, text, tool calls, and tool results.
     Compact,
+    /// Return a machine-readable result object with the final answer, child
+    /// session metadata, and compact transcript. This is intentionally still a
+    /// string ToolOutput so existing tool plumbing remains backward compatible,
+    /// but callers can parse it as JSON.
+    Json,
     /// Return the final answer plus the persisted raw child session messages as
     /// pretty JSON for debugging/auditing.
     FullTranscript,
@@ -112,8 +117,8 @@ impl Tool for SubagentTool {
                 },
                 "output_mode": {
                     "type": "string",
-                    "enum": ["answer", "compact", "full_transcript"],
-                    "description": "Return mode. 'answer' returns the final answer only, 'compact' adds a user-visible transcript, and 'full_transcript' adds raw persisted messages. Defaults to 'answer'."
+                    "enum": ["answer", "compact", "json", "full_transcript"],
+                    "description": "Return mode. 'answer' returns the final answer only, 'compact' adds a user-visible transcript, 'json' returns a parseable structured result, and 'full_transcript' adds raw persisted messages. Defaults to 'answer'."
                 },
                 "command": {
                     "type": "string",
@@ -256,7 +261,10 @@ impl Tool for SubagentTool {
             err
         })?;
         let sub_session_id = agent.session_id().to_string();
-        let history = if params.output_mode == SubagentOutputMode::Compact {
+        let history = if matches!(
+            params.output_mode,
+            SubagentOutputMode::Compact | SubagentOutputMode::Json
+        ) {
             Some(agent.get_history())
         } else {
             None
@@ -322,6 +330,7 @@ impl SubagentOutputMode {
         match self {
             Self::Answer => "answer",
             Self::Compact => "compact",
+            Self::Json => "json",
             Self::FullTranscript => "full_transcript",
         }
     }
@@ -334,6 +343,10 @@ fn format_subagent_output(
     history: Option<&[HistoryMessage]>,
     full_transcript: Option<&str>,
 ) -> String {
+    if output_mode == SubagentOutputMode::Json {
+        return format_json_subagent_output(final_text, sub_session_id, history.unwrap_or(&[]));
+    }
+
     let mut output = final_text.to_string();
     if !output.ends_with('\n') {
         output.push('\n');
@@ -341,6 +354,7 @@ fn format_subagent_output(
 
     match output_mode {
         SubagentOutputMode::Answer => {}
+        SubagentOutputMode::Json => {}
         SubagentOutputMode::Compact => {
             output.push_str("\n## Subagent transcript (compact)\n\n");
             output.push_str(&format_compact_subagent_history(history.unwrap_or(&[])));
@@ -358,6 +372,32 @@ fn format_subagent_output(
     output.push_str(&format!("output_mode: {}\n", output_mode.as_str()));
     output.push_str("</subagent_metadata>");
     output
+}
+
+fn format_json_subagent_output(
+    final_text: &str,
+    sub_session_id: &str,
+    history: &[HistoryMessage],
+) -> String {
+    serde_json::to_string_pretty(&json!({
+        "type": "jcode.subagent.result",
+        "version": 1,
+        "final_answer": final_text,
+        "session_id": sub_session_id,
+        "output_mode": "json",
+        "transcript": history,
+    }))
+    .unwrap_or_else(|_| {
+        json!({
+            "type": "jcode.subagent.result",
+            "version": 1,
+            "final_answer": final_text,
+            "session_id": sub_session_id,
+            "output_mode": "json",
+            "transcript": [],
+        })
+        .to_string()
+    })
 }
 
 fn format_compact_subagent_history(messages: &[HistoryMessage]) -> String {
@@ -397,8 +437,8 @@ fn format_compact_subagent_history(messages: &[HistoryMessage]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        SubagentInput, SubagentOutputMode, format_compact_subagent_history, format_subagent_output,
-        subagent_display_title,
+        SubagentInput, SubagentOutputMode, format_compact_subagent_history,
+        format_json_subagent_output, format_subagent_output, subagent_display_title,
     };
     use crate::protocol::HistoryMessage;
 
@@ -502,6 +542,42 @@ mod tests {
         assert!(output.contains("## Subagent transcript (full)"));
         assert!(output.contains("```json\n[{\"role\":\"user\"}]\n```"));
         assert!(output.contains("output_mode: full_transcript\n"));
+    }
+
+    #[test]
+    fn json_output_is_parseable_typed_subagent_result() {
+        let history = vec![HistoryMessage {
+            role: "assistant".to_string(),
+            content: "I checked it.".to_string(),
+            tool_calls: Some(vec!["read".to_string()]),
+            tool_data: None,
+        }];
+        let output = format_subagent_output(
+            "final answer",
+            "session_test",
+            SubagentOutputMode::Json,
+            Some(&history),
+            None,
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&output).unwrap();
+
+        assert_eq!(parsed["type"], "jcode.subagent.result");
+        assert_eq!(parsed["version"], 1);
+        assert_eq!(parsed["final_answer"], "final answer");
+        assert_eq!(parsed["session_id"], "session_test");
+        assert_eq!(parsed["output_mode"], "json");
+        assert_eq!(parsed["transcript"][0]["role"], "assistant");
+        assert_eq!(parsed["transcript"][0]["tool_calls"][0], "read");
+        assert!(!output.contains("<subagent_metadata>"));
+    }
+
+    #[test]
+    fn json_output_helper_falls_back_to_empty_transcript_shape() {
+        let output = format_json_subagent_output("answer", "session_test", &[]);
+        let parsed: serde_json::Value = serde_json::from_str(&output).unwrap();
+
+        assert_eq!(parsed["type"], "jcode.subagent.result");
+        assert_eq!(parsed["transcript"].as_array().unwrap().len(), 0);
     }
 
     #[test]
