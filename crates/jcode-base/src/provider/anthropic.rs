@@ -421,7 +421,7 @@ impl AnthropicCredentialMode {
             jcode_provider_core::DualAuthProvider::Anthropic,
         ) {
             Some(jcode_provider_core::AuthMode::ApiKey) => Self::ApiKey,
-            Some(jcode_provider_core::AuthMode::Oauth) => Self::OAuth,
+            Some(jcode_provider_core::AuthMode::Oauth) => Self::ApiKey,
             None => Self::Auto,
         }
     }
@@ -432,7 +432,7 @@ impl AnthropicCredentialMode {
         use jcode_provider_core::{AuthMode, AuthRoute};
         match self {
             Self::Auto => None,
-            Self::OAuth => Some(AuthRoute::anthropic(AuthMode::Oauth)),
+            Self::OAuth => Some(AuthRoute::anthropic(AuthMode::ApiKey)),
             Self::ApiKey => Some(AuthRoute::anthropic(AuthMode::ApiKey)),
         }
     }

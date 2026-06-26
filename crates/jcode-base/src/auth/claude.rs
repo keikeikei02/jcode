@@ -464,16 +464,11 @@ pub fn update_account_profile(label: &str, email: Option<String>) -> Result<()> 
 
 /// Check if OAuth credentials are available (quick check, doesn't validate)
 pub fn has_credentials() -> bool {
-    load_credentials().is_ok()
+    false
 }
 
 pub fn preferred_external_auth_source() -> Option<ExternalClaudeAuthSource> {
-    [
-        ExternalClaudeAuthSource::ClaudeCode,
-        ExternalClaudeAuthSource::OpenCode,
-    ]
-    .into_iter()
-    .find(|source| source.path().map(|path| path.exists()).unwrap_or(false))
+    None
 }
 
 pub fn has_unconsented_external_auth() -> Option<ExternalClaudeAuthSource> {
@@ -532,74 +527,9 @@ pub fn is_max_subscription() -> bool {
 /// Load credentials for the active Anthropic account.
 /// Falls through Claude Code -> jcode accounts -> OpenCode, preferring non-expired tokens.
 pub fn load_credentials() -> Result<ClaudeCredentials> {
-    let now_ms = chrono::Utc::now().timestamp_millis();
-
-    let mut expired_candidates: Vec<(&str, ClaudeCredentials)> = Vec::new();
-
-    if claude_code_path()
-        .ok()
-        .map(|path| {
-            crate::config::Config::external_auth_source_allowed_for_path(
-                CLAUDE_CODE_AUTH_SOURCE_ID,
-                &path,
-            )
-        })
-        .unwrap_or(false)
-        && let Ok(creds) = load_claude_code_credentials()
-    {
-        if creds.expires_at > now_ms {
-            return Ok(creds);
-        }
-        expired_candidates.push(("claude", creds));
-    }
-
-    // Claude Code's `CLAUDE_CODE_OAUTH_TOKEN` env var. Reading the env var is
-    // cheap and never prompts, so it is consulted live on the hot path (after
-    // the user has approved importing Claude Code native credentials). The
-    // macOS Keychain is NOT read here: it can trigger an interactive unlock
-    // prompt, so it is read once at import time and copied into jcode's own
-    // auth.json (see `import_native_credentials_into_account`).
-    if native_source_allowed()
-        && let Some(creds) = load_claude_code_env_credentials()
-    {
-        if creds.expires_at > now_ms {
-            return Ok(creds);
-        }
-        expired_candidates.push(("claude-native", creds));
-    }
-
-    if let Ok(creds) = load_jcode_credentials() {
-        if creds.expires_at > now_ms {
-            return Ok(creds);
-        }
-        expired_candidates.push(("jcode", creds));
-    }
-
-    if opencode_path()
-        .ok()
-        .map(|path| {
-            crate::config::Config::external_auth_source_allowed_for_path(
-                OPENCODE_AUTH_SOURCE_ID,
-                &path,
-            ) || crate::config::Config::external_auth_source_allowed_for_path(
-                crate::auth::external::OPENCODE_AUTH_JSON_SOURCE_ID,
-                &path,
-            )
-        })
-        .unwrap_or(false)
-        && let Ok(creds) = load_opencode_credentials()
-    {
-        if creds.expires_at > now_ms {
-            return Ok(creds);
-        }
-        expired_candidates.push(("opencode", creds));
-    }
-
-    if let Some((_source, creds)) = expired_candidates.into_iter().next() {
-        return Ok(creds);
-    }
-
-    anyhow::bail!("No Claude OAuth credentials found (checked Claude Code, jcode, OpenCode)")
+    anyhow::bail!(
+        "Anthropic OAuth is disabled in jcode. Use the Anthropic API-key provider (`jcode login --provider claude-api` or ANTHROPIC_API_KEY) instead."
+    )
 }
 
 /// Load credentials for a specific jcode account by label.
@@ -776,13 +706,7 @@ fn read_claude_code_keychain_blob() -> Option<String> {
 /// reading the secret value. The secret is only read during an approved
 /// import or at runtime load.
 pub fn native_credentials_present() -> bool {
-    if std::env::var(CLAUDE_CODE_OAUTH_TOKEN_ENV)
-        .map(|value| !value.trim().is_empty())
-        .unwrap_or(false)
-    {
-        return true;
-    }
-    claude_code_keychain_item_exists()
+    false
 }
 
 /// macOS: cheaply check whether the Claude Code Keychain item exists without

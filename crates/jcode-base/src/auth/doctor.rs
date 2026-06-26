@@ -116,7 +116,7 @@ pub fn recommended_actions(
         let lower = error.to_ascii_lowercase();
         if lower.contains("invalid_grant") || lower.contains("refresh token") {
             actions.push(format!(
-                "Replace the stale OAuth account/token: jcode login --provider {}",
+                "Replace the stale credential: jcode login --provider {}",
                 provider.id
             ));
         } else if lower.contains("rate_limit")
@@ -215,7 +215,7 @@ mod tests {
         assert!(needs_attention(&assessment, None));
         assert!(
             diagnostics(
-                crate::provider_catalog::CLAUDE_LOGIN_PROVIDER,
+                crate::provider_catalog::ANTHROPIC_API_LOGIN_PROVIDER,
                 &assessment,
                 None
             )
@@ -224,12 +224,12 @@ mod tests {
         );
         assert!(
             recommended_actions(
-                crate::provider_catalog::CLAUDE_LOGIN_PROVIDER,
+                crate::provider_catalog::ANTHROPIC_API_LOGIN_PROVIDER,
                 &assessment,
                 None,
             )
             .iter()
-            .any(|line| line.contains("Replace the stale OAuth account/token"))
+            .any(|line| line.contains("Replace the stale credential"))
         );
     }
 
@@ -247,7 +247,7 @@ mod tests {
         assert!(needs_attention(&assessment, None));
         assert!(
             recommended_actions(
-                crate::provider_catalog::CLAUDE_LOGIN_PROVIDER,
+                crate::provider_catalog::ANTHROPIC_API_LOGIN_PROVIDER,
                 &assessment,
                 None,
             )

@@ -742,7 +742,7 @@ Set up jcode on this machine for me.
 2. Verify that `jcode` is on my `PATH`.
 3. Launch `jcode` once in a new terminal window/session to confirm it starts successfully.
 4. Before attempting any interactive login flow, assess which providers are already available non-interactively and prefer those first. Check existing local credentials, config files, CLI sessions, and environment variables such as:
-   - Claude: `~/.jcode/auth.json`, `~/.claude/.credentials.json`, `~/.local/share/opencode/auth.json`, `ANTHROPIC_API_KEY`
+   - Anthropic/Claude: `ANTHROPIC_API_KEY` or `~/.config/jcode/anthropic.env` only. Do not import Claude Code / Anthropic OAuth credentials.
    - OpenAI: `~/.jcode/openai-auth.json`, `~/.codex/auth.json`, `OPENAI_API_KEY`
    - Gemini: `~/.jcode/gemini_oauth.json`, `~/.gemini/oauth_creds.json`
    - GitHub Copilot: existing auth under `~/.config/github-copilot/`

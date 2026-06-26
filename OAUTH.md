@@ -34,72 +34,16 @@ Relevant code:
 - Gemini Code Assist provider: `src/provider/gemini.rs`
 - OpenAI-compatible provider metadata/login descriptors: `crates/jcode-provider-metadata/src/lib.rs`
 
-## Claude (Claude Max)
+## Claude / Anthropic
 
-### Login steps
-1. Run `jcode login --provider claude` (recommended), or `jcode login` and choose Claude.
-   - For headless / SSH use: `jcode login --provider claude --no-browser`
-   - For scriptable remote flows: `jcode login --provider claude --print-auth-url`, then later complete with `--callback-url` or `--auth-code`
-2. Alternative: run `claude` (or `claude setup-token`). jcode can detect Claude Code's credentials, ask before reading them, and remember that approval for future sessions. This works whether Claude Code stored them in `~/.claude/.credentials.json` (Linux/Windows), the macOS login Keychain (`Claude Code-credentials`), or the `CLAUDE_CODE_OAUTH_TOKEN` env var. On macOS, approving the Keychain source copies the credentials into `~/.jcode/auth.json` once so later sessions never re-prompt the Keychain.
-3. Verify with `jcode --provider claude run "Say hello from jcode"`.
+Anthropic OAuth / Claude subscription-token auth is disabled in jcode. jcode must not read or import Claude Code OAuth credentials from `~/.claude/.credentials.json`, the macOS Keychain, `CLAUDE_CODE_OAUTH_TOKEN`, OpenCode auth files, or any other external Anthropic OAuth source.
 
-Credential discovery order is:
-1. `~/.jcode/auth.json`
-2. `~/.claude/.credentials.json`
-3. Claude Code native credentials (macOS Keychain `Claude Code-credentials`, or `CLAUDE_CODE_OAUTH_TOKEN` env var) once approved
-4. `~/.local/share/opencode/auth.json`
-5. `~/.pi/agent/auth.json`
+Use the direct Anthropic API-key provider instead:
 
-### Direct Anthropic API (default)
-`--provider claude` uses the direct Anthropic Messages API by default.
-jcode owns the full runtime path itself: auth, refresh, request shaping, tool
-compatibility, and transport.
+1. Set `ANTHROPIC_API_KEY`, or run `jcode login --provider claude-api` / choose **Anthropic API**.
+2. Verify with `jcode --provider claude-api run "Say hello from jcode"`.
 
-#### Claude OAuth direct API compatibility
-Claude Code OAuth tokens can be used directly against the Messages API, but only
-if the request matches the Claude Code "OAuth contract". jcode applies this
-automatically for the default Claude runtime path.
-
-Required behaviors (applied by the Anthropic provider):
-- Use the Messages endpoint with `?beta=true`.
-- Send `User-Agent: claude-cli/1.0.0`.
-- Send `anthropic-beta: oauth-2025-04-20,claude-code-20250219`.
-- Prepend the system blocks with the Claude Code identity line as the first
-  block:
-  - `You are Claude Code, Anthropic's official CLI for Claude.`
-
-Tool name allow-list:
-Claude OAuth requests reject certain tool names. jcode remaps tool names on the
-wire and maps them back on responses so native tools continue to work. The
-mapping is:
-- `bash` → `shell_exec`
-- `read` → `file_read`
-- `write` → `file_write`
-- `edit` → `file_edit`
-- `glob` → `file_glob`
-- `grep` → `file_grep`
-- `task` → `task_runner`
-- `todoread` → `todo_read`
-- `todowrite` → `todo_write`
-
-Notes:
-- If the OAuth token expires, refresh via the Claude OAuth refresh endpoint.
-- Without the identity line and allow-listed tool names, the API will reject
-  OAuth requests even if the token is otherwise valid.
-
-### Deprecated Claude CLI transport
-The old Claude CLI shell-out path is deprecated and should only be used for
-legacy compatibility.
-
-You can still force it temporarily with:
-- `JCODE_USE_CLAUDE_CLI=1`
-- or `--provider claude-subprocess` (deprecated hidden compatibility value)
-
-These environment variables control the deprecated Claude Code CLI transport:
-- `JCODE_CLAUDE_CLI_PATH` (default: `claude`)
-- `JCODE_CLAUDE_CLI_MODEL` (default: `claude-opus-4-5-20251101`)
-- `JCODE_CLAUDE_CLI_PERMISSION_MODE` (default: `bypassPermissions`)
-- `JCODE_CLAUDE_CLI_PARTIAL` (set to `0` to disable partial streaming)
+The Anthropic API-key path uses the official Anthropic Messages API and does not use subscription OAuth tokens or Claude Code OAuth beta headers.
 
 ## OpenAI / Codex OAuth
 
