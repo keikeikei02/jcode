@@ -176,12 +176,43 @@ struct StatusContextReport {
 }
 
 #[derive(Debug, Serialize)]
+struct StatusExtensionRootReport {
+    scope: String,
+    path: String,
+    exists: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct StatusExtensionEntryReport {
+    id: Option<String>,
+    name: Option<String>,
+    version: Option<String>,
+    source: String,
+    status: String,
+    manifest_path: String,
+    failure: Option<String>,
+    tools: Vec<String>,
+    slash_commands: Vec<String>,
+    hooks: Vec<String>,
+    permissions: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct StatusExtensionsReport {
+    roots: Vec<StatusExtensionRootReport>,
+    disabled_ids: Vec<String>,
+    entries: Vec<StatusExtensionEntryReport>,
+    warnings: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
 struct StatusReport {
     schema_version: String,
     version: VersionReport,
     cwd: String,
     invocation: StatusInvocationReport,
     context: StatusContextReport,
+    extensions: StatusExtensionsReport,
     auth: AuthStatusReport,
     fork_policy: StatusForkPolicyReport,
 }
@@ -306,6 +337,7 @@ fn build_status_report_for_working_dir(
             disable_base_tools: env_truthy("JCODE_DISABLE_BASE_TOOLS"),
         },
         context: build_status_context_report(working_dir),
+        extensions: build_status_extensions_report(working_dir),
         auth: build_fast_auth_status_report(),
         fork_policy: StatusForkPolicyReport {
             anthropic_oauth_enabled: false,
@@ -317,6 +349,40 @@ fn build_status_report_for_working_dir(
             ],
             policy_doc: "docs/JCODE_FORK_POLICY.md".to_string(),
         },
+    }
+}
+
+fn build_status_extensions_report(working_dir: Option<&Path>) -> StatusExtensionsReport {
+    let discovery = crate::extension::discover_extensions(working_dir);
+    StatusExtensionsReport {
+        roots: discovery
+            .roots
+            .into_iter()
+            .map(|root| StatusExtensionRootReport {
+                scope: root.scope,
+                path: root.path.display().to_string(),
+                exists: root.exists,
+            })
+            .collect(),
+        disabled_ids: discovery.disabled_ids,
+        entries: discovery
+            .entries
+            .into_iter()
+            .map(|entry| StatusExtensionEntryReport {
+                id: entry.id,
+                name: entry.name,
+                version: entry.version,
+                source: entry.source,
+                status: entry.status,
+                manifest_path: entry.manifest_path.display().to_string(),
+                failure: entry.failure,
+                tools: entry.tools,
+                slash_commands: entry.slash_commands,
+                hooks: entry.hooks,
+                permissions: entry.permissions,
+            })
+            .collect(),
+        warnings: discovery.warnings,
     }
 }
 
@@ -1011,6 +1077,66 @@ mod tests {
             crate::env::set_var("JCODE_HOME", prev_home);
         } else {
             crate::env::remove_var("JCODE_HOME");
+        }
+    }
+
+    #[test]
+    fn status_report_includes_extension_entries_and_warnings() {
+        let _guard = crate::storage::lock_test_env();
+        let prev_home = std::env::var_os("JCODE_HOME");
+        let prev_disabled = std::env::var_os("JCODE_DISABLED_EXTENSIONS");
+        let temp = tempfile::TempDir::new().unwrap();
+        crate::env::set_var("JCODE_HOME", temp.path());
+        crate::env::set_var("JCODE_DISABLED_EXTENSIONS", "disabled.extension");
+
+        let project_dir = tempfile::TempDir::new().unwrap();
+        let project_extensions = project_dir.path().join(".jcode/extensions");
+        std::fs::create_dir_all(project_extensions.join("active")).unwrap();
+        std::fs::write(
+            project_extensions.join("active/extension.json"),
+            r#"{"id":"active.extension","name":"Active","tools":["read"]}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(project_extensions.join("disabled")).unwrap();
+        std::fs::write(
+            project_extensions.join("disabled/extension.json"),
+            r#"{"id":"disabled.extension","name":"Disabled"}"#,
+        )
+        .unwrap();
+        std::fs::write(project_extensions.join("broken.json"), "not-json").unwrap();
+
+        let report = build_status_report_for_working_dir(
+            &ProviderChoice::AnthropicApi,
+            None,
+            Some(project_dir.path()),
+        );
+
+        assert!(report.extensions.roots.iter().any(|root| root.scope == "project" && root.exists));
+        assert!(report
+            .extensions
+            .disabled_ids
+            .contains(&"disabled.extension".to_string()));
+        assert!(report.extensions.entries.iter().any(|entry| {
+            entry.id.as_deref() == Some("active.extension") && entry.status == "active"
+        }));
+        assert!(report.extensions.entries.iter().any(|entry| {
+            entry.id.as_deref() == Some("disabled.extension") && entry.status == "disabled"
+        }));
+        assert!(report
+            .extensions
+            .warnings
+            .iter()
+            .any(|warning| warning.starts_with("failed_manifest:")));
+
+        if let Some(prev_home) = prev_home {
+            crate::env::set_var("JCODE_HOME", prev_home);
+        } else {
+            crate::env::remove_var("JCODE_HOME");
+        }
+        if let Some(prev_disabled) = prev_disabled {
+            crate::env::set_var("JCODE_DISABLED_EXTENSIONS", prev_disabled);
+        } else {
+            crate::env::remove_var("JCODE_DISABLED_EXTENSIONS");
         }
     }
 }
