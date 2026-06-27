@@ -349,6 +349,30 @@ mod tests {
     }
 
     #[test]
+    fn anthropic_oauth_tokens_stay_disabled_across_routing_surfaces() {
+        for token in [
+            "claude-oauth",
+            "claude-oauth:",
+            "anthropic-oauth",
+            "anthropic-oauth:",
+            " Claude-OAuth ",
+            " ANTHROPIC-OAUTH: ",
+        ] {
+            assert_eq!(AuthRoute::parse(token), None, "{token:?} must not route");
+            assert_eq!(
+                AuthRoute::parse_explicit_credential_prefix(token),
+                None,
+                "{token:?} must not pin an Anthropic OAuth credential",
+            );
+            assert_eq!(
+                pinned_mode_for(DualAuthProvider::Anthropic, Some(token)),
+                None,
+                "{token:?} must not pin Anthropic OAuth mode",
+            );
+        }
+    }
+
+    #[test]
     fn explicit_credential_prefix_ignores_bare_provider_aliases() {
         // Bare provider prefixes route without pinning a credential.
         for token in ["claude", "claude:", "anthropic:", "openai", "openai:"] {
