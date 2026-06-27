@@ -12,9 +12,10 @@ pub(super) use super::commands_plan::{
 #[cfg(test)]
 pub(super) use super::commands_review::queue_autojudge_remote;
 pub(super) use super::commands_review::{
-    ImproveCommand, ManualSubagentSpec, RefactorCommand, autojudge_status_message,
-    autoreview_status_message, build_autojudge_startup_message, build_autoreview_startup_message,
-    build_judge_startup_message, build_review_startup_message, current_feedback_target_session_id,
+    ImproveCommand, ManualSubagentSpec, RefactorCommand, advisor_status_message,
+    autojudge_status_message, autoreview_status_message, build_advisor_startup_message,
+    build_autojudge_startup_message, build_autoreview_startup_message, build_judge_startup_message,
+    build_review_startup_message, current_feedback_target_session_id, handle_advisor_command_local,
     handle_autojudge_command_local, handle_autoreview_command_local, handle_judge_command_local,
     handle_observe_command, handle_review_command_local, launch_prompt_in_new_session_local,
     maybe_trigger_autojudge_local, maybe_trigger_autoreview_local,
@@ -1648,6 +1649,7 @@ pub(super) fn handle_session_command(app: &mut App, trimmed: &str) -> bool {
         || handle_git_command(app, trimmed)
         || handle_catchup_command(app, trimmed)
         || handle_back_command(app, trimmed)
+        || handle_advisor_command_local(app, trimmed)
         || handle_autoreview_command_local(app, trimmed)
         || handle_autojudge_command_local(app, trimmed)
         || handle_review_command_local(app, trimmed)

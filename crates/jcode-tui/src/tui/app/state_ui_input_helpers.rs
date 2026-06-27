@@ -69,6 +69,7 @@ const REGISTERED_COMMANDS: &[RegisteredCommand] = &[
     RegisteredCommand::public("/subagent-model", "Show/change subagent model policy"),
     RegisteredCommand::public("/autoreview", "Show/toggle automatic end-of-turn review"),
     RegisteredCommand::public("/autojudge", "Show/toggle automatic end-of-turn judging"),
+    RegisteredCommand::public("/advisor", "Launch a one-shot read-only advisor session"),
     RegisteredCommand::public("/review", "Launch a one-shot headed review session"),
     RegisteredCommand::public("/judge", "Launch a one-shot headed judge session"),
     RegisteredCommand::public("/effort", "Show/change reasoning effort (Alt+left/right)"),
@@ -554,6 +555,23 @@ impl App {
                 ("/autojudge on".into(), "Enable end-of-turn autojudge"),
                 ("/autojudge off".into(), "Disable end-of-turn autojudge"),
                 ("/autojudge now".into(), "Launch a judge immediately"),
+            ];
+        }
+
+        if prefix.starts_with("/advisor ") {
+            return self.rank_suggestions(
+                input,
+                vec![
+                    ("/advisor".into(), "Launch a one-shot advisor immediately"),
+                    ("/advisor status".into(), "Show advisor mode and safety contract"),
+                ],
+            );
+        }
+
+        if prefix_trimmed == "/advisor" {
+            return vec![
+                ("/advisor".into(), "Launch a one-shot advisor immediately"),
+                ("/advisor status".into(), "Show advisor mode and safety contract"),
             ];
         }
 

@@ -1364,6 +1364,53 @@ async fn handle_remote_key_internal(
                     return Ok(());
                 }
 
+                if matches!(trimmed, "/advisor status" | "/advisor show") {
+                    app.push_display_message(DisplayMessage::system(
+                        app_mod::commands::advisor_status_message(app),
+                    ));
+                    return Ok(());
+                }
+
+                if trimmed == "/advisor" {
+                    let (model_override, provider_key_override) =
+                        app_mod::commands::preferred_one_shot_review_override()
+                            .map(|(model, provider_key)| (Some(model), Some(provider_key)))
+                            .unwrap_or_else(|| {
+                                (crate::config::config().autoreview.model.clone(), None)
+                            });
+                    let parent_session_id =
+                        app_mod::commands::current_feedback_target_session_id(app);
+                    app_mod::commands::queue_review_spawn_remote(
+                        app,
+                        "Advisor",
+                        parent_session_id.clone(),
+                        app_mod::commands::build_advisor_startup_message(&parent_session_id),
+                        model_override,
+                        provider_key_override,
+                    );
+                    if app.is_processing {
+                        app.set_status_notice("Advisor queued");
+                    } else {
+                        app.pending_split_request = false;
+                        begin_remote_split_launch(app, "Advisor");
+                        if let Err(error) = remote.split().await {
+                            finish_remote_split_launch(app);
+                            app.pending_split_startup_message = None;
+                            app.pending_split_parent_session_id = None;
+                            app.pending_split_prompt = None;
+                            app.pending_split_model_override = None;
+                            app.pending_split_provider_key_override = None;
+                            app.pending_split_label = None;
+                            app.push_display_message(DisplayMessage::error(format!(
+                                "Failed to launch advisor session: {}",
+                                error
+                            )));
+                            app.set_status_notice("Advisor launch failed");
+                        }
+                    }
+                    return Ok(());
+                }
+
                 if trimmed == "/review" {
                     let (model_override, provider_key_override) =
                         app_mod::commands::preferred_one_shot_review_override()
@@ -1441,6 +1488,13 @@ async fn handle_remote_key_internal(
                             app.set_status_notice("Judge launch failed");
                         }
                     }
+                    return Ok(());
+                }
+
+                if trimmed.starts_with("/advisor ") {
+                    app.push_display_message(DisplayMessage::error(
+                        "Usage: /advisor [status]".to_string(),
+                    ));
                     return Ok(());
                 }
 

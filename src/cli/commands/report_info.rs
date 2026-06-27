@@ -206,6 +206,17 @@ struct StatusExtensionsReport {
 }
 
 #[derive(Debug, Serialize)]
+struct StatusAdvisorReport {
+    manual_command: String,
+    backend: String,
+    read_only: bool,
+    auto_enabled_default: bool,
+    model_override: Option<String>,
+    output_schema: Vec<String>,
+    forbidden_actions: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
 struct StatusReport {
     schema_version: String,
     version: VersionReport,
@@ -213,6 +224,7 @@ struct StatusReport {
     invocation: StatusInvocationReport,
     context: StatusContextReport,
     extensions: StatusExtensionsReport,
+    advisor: StatusAdvisorReport,
     auth: AuthStatusReport,
     fork_policy: StatusForkPolicyReport,
 }
@@ -338,6 +350,7 @@ fn build_status_report_for_working_dir(
         },
         context: build_status_context_report(working_dir),
         extensions: build_status_extensions_report(working_dir),
+        advisor: build_status_advisor_report(),
         auth: build_fast_auth_status_report(),
         fork_policy: StatusForkPolicyReport {
             anthropic_oauth_enabled: false,
@@ -349,6 +362,32 @@ fn build_status_report_for_working_dir(
             ],
             policy_doc: "docs/JCODE_FORK_POLICY.md".to_string(),
         },
+    }
+}
+
+fn build_status_advisor_report() -> StatusAdvisorReport {
+    let cfg = crate::config::config();
+    StatusAdvisorReport {
+        manual_command: "/advisor".to_string(),
+        backend: "one_shot_review_session".to_string(),
+        read_only: true,
+        auto_enabled_default: cfg.autoreview.enabled,
+        model_override: cfg.autoreview.model.clone(),
+        output_schema: vec![
+            "severity".to_string(),
+            "finding".to_string(),
+            "evidence".to_string(),
+            "suggested_next_action".to_string(),
+        ],
+        forbidden_actions: vec![
+            "edit".to_string(),
+            "write".to_string(),
+            "multiedit".to_string(),
+            "patch".to_string(),
+            "apply_patch".to_string(),
+            "dispatch".to_string(),
+            "continue_implementation".to_string(),
+        ],
     }
 }
 
@@ -387,20 +426,21 @@ fn build_status_extensions_report(working_dir: Option<&Path>) -> StatusExtension
 }
 
 fn build_status_context_report(working_dir: Option<&Path>) -> StatusContextReport {
-    let files: Vec<StatusContextFileReport> = crate::prompt::discover_context_files_from_dir(working_dir)
-        .into_iter()
-        .map(|file| StatusContextFileReport {
-            kind: file.kind,
-            scope: file.scope,
-            label: file.label,
-            path: file.path.display().to_string(),
-            loaded: file.loaded,
-            chars: file.chars,
-            content_hash: file.content_hash,
-            cache_key: file.cache_key,
-            precedence: file.precedence,
-        })
-        .collect();
+    let files: Vec<StatusContextFileReport> =
+        crate::prompt::discover_context_files_from_dir(working_dir)
+            .into_iter()
+            .map(|file| StatusContextFileReport {
+                kind: file.kind,
+                scope: file.scope,
+                label: file.label,
+                path: file.path.display().to_string(),
+                loaded: file.loaded,
+                chars: file.chars,
+                content_hash: file.content_hash,
+                cache_key: file.cache_key,
+                precedence: file.precedence,
+            })
+            .collect();
 
     let mut warnings = Vec::new();
     let project_instruction_count = files
@@ -1023,18 +1063,25 @@ mod tests {
 
         assert_eq!(report.schema_version, "0.1.0");
         assert_eq!(report.invocation.requested_provider, "anthropic-api");
-        assert_eq!(report.invocation.requested_model.as_deref(), Some("claude-test"));
+        assert_eq!(
+            report.invocation.requested_model.as_deref(),
+            Some("claude-test")
+        );
         assert!(!report.fork_policy.anthropic_oauth_enabled);
-        assert!(report
-            .fork_policy
-            .disabled_anthropic_oauth_aliases
-            .iter()
-            .any(|alias| alias == "claude-oauth"));
-        assert!(report
-            .auth
-            .providers
-            .iter()
-            .any(|provider| provider.id == "anthropic-api"));
+        assert!(
+            report
+                .fork_policy
+                .disabled_anthropic_oauth_aliases
+                .iter()
+                .any(|alias| alias == "claude-oauth")
+        );
+        assert!(
+            report
+                .auth
+                .providers
+                .iter()
+                .any(|provider| provider.id == "anthropic-api")
+        );
     }
 
     #[test]
@@ -1055,23 +1102,34 @@ mod tests {
             Some(project_dir.path()),
         );
 
-        assert_eq!(report.context.working_dir, project_dir.path().display().to_string());
-        assert!(report
-            .context
-            .files
-            .iter()
-            .any(|file| file.label == "Project Instructions (AGENTS.md)"
-                && file.content_hash.as_deref().is_some_and(|hash| hash.len() == 16)
-                && file.cache_key.as_deref().is_some_and(|key| key.contains("context-v1"))));
-        assert!(report
-            .context
-            .files
-            .iter()
-            .any(|file| file.label == "Project Instructions (Agent.md)"));
-        assert!(report
-            .context
-            .warnings
-            .contains(&"multiple_project_instruction_files_loaded".to_string()));
+        assert_eq!(
+            report.context.working_dir,
+            project_dir.path().display().to_string()
+        );
+        assert!(report.context.files.iter().any(|file| {
+            file.label == "Project Instructions (AGENTS.md)"
+                && file
+                    .content_hash
+                    .as_deref()
+                    .is_some_and(|hash| hash.len() == 16)
+                && file
+                    .cache_key
+                    .as_deref()
+                    .is_some_and(|key| key.contains("context-v1"))
+        }));
+        assert!(
+            report
+                .context
+                .files
+                .iter()
+                .any(|file| file.label == "Project Instructions (Agent.md)")
+        );
+        assert!(
+            report
+                .context
+                .warnings
+                .contains(&"multiple_project_instruction_files_loaded".to_string())
+        );
 
         if let Some(prev_home) = prev_home {
             crate::env::set_var("JCODE_HOME", prev_home);
@@ -1111,22 +1169,32 @@ mod tests {
             Some(project_dir.path()),
         );
 
-        assert!(report.extensions.roots.iter().any(|root| root.scope == "project" && root.exists));
-        assert!(report
-            .extensions
-            .disabled_ids
-            .contains(&"disabled.extension".to_string()));
+        assert!(
+            report
+                .extensions
+                .roots
+                .iter()
+                .any(|root| root.scope == "project" && root.exists)
+        );
+        assert!(
+            report
+                .extensions
+                .disabled_ids
+                .contains(&"disabled.extension".to_string())
+        );
         assert!(report.extensions.entries.iter().any(|entry| {
             entry.id.as_deref() == Some("active.extension") && entry.status == "active"
         }));
         assert!(report.extensions.entries.iter().any(|entry| {
             entry.id.as_deref() == Some("disabled.extension") && entry.status == "disabled"
         }));
-        assert!(report
-            .extensions
-            .warnings
-            .iter()
-            .any(|warning| warning.starts_with("failed_manifest:")));
+        assert!(
+            report
+                .extensions
+                .warnings
+                .iter()
+                .any(|warning| warning.starts_with("failed_manifest:"))
+        );
 
         if let Some(prev_home) = prev_home {
             crate::env::set_var("JCODE_HOME", prev_home);
@@ -1138,5 +1206,32 @@ mod tests {
         } else {
             crate::env::remove_var("JCODE_DISABLED_EXTENSIONS");
         }
+    }
+
+    #[test]
+    fn status_report_includes_advisor_read_only_policy() {
+        let report = build_status_report_for_working_dir(&ProviderChoice::AnthropicApi, None, None);
+
+        assert_eq!(report.advisor.manual_command, "/advisor");
+        assert_eq!(report.advisor.backend, "one_shot_review_session");
+        assert!(report.advisor.read_only);
+        assert!(
+            report
+                .advisor
+                .output_schema
+                .contains(&"severity".to_string())
+        );
+        assert!(
+            report
+                .advisor
+                .forbidden_actions
+                .contains(&"apply_patch".to_string())
+        );
+        assert!(
+            report
+                .advisor
+                .forbidden_actions
+                .contains(&"continue_implementation".to_string())
+        );
     }
 }

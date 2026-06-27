@@ -137,6 +137,7 @@ fn test_startup_message_restore_uses_hidden_system_queue() {
 #[test]
 fn test_review_and_judge_startup_prompts_are_analysis_only() {
     let prompts = [
+        super::commands::build_advisor_startup_message("session_parent"),
         super::commands::build_autoreview_startup_message("session_parent"),
         super::commands::build_review_startup_message("session_parent"),
         super::commands::build_autojudge_startup_message("session_parent"),
@@ -150,6 +151,19 @@ fn test_review_and_judge_startup_prompts_are_analysis_only() {
         assert!(prompt.contains("send exactly one DM"));
         assert!(prompt.contains("Do not continue implementation"));
     }
+}
+
+#[test]
+fn test_advisor_startup_prompt_is_read_only_and_schema_bound() {
+    let prompt = super::commands::build_advisor_startup_message("session_parent");
+
+    assert!(prompt.contains("one-shot advisor"));
+    assert!(prompt.contains("read-only second opinion"));
+    assert!(prompt.contains("Do not modify files or repo state"));
+    assert!(prompt.contains("Do not edit, fix, dispatch, approve, or continue implementation"));
+    assert!(prompt.contains("severity: none | nit | concern | blocker"));
+    assert!(prompt.contains("suggested_next_action"));
+    assert!(prompt.contains("send exactly one DM"));
 }
 
 #[test]
@@ -581,6 +595,10 @@ fn test_subagent_command_suggestions_include_manual_launch_and_model_policy() {
 
     let review = app.get_suggestions_for("/review");
     assert!(review.iter().any(|(cmd, _)| cmd == "/review"));
+
+    let advisor = app.get_suggestions_for("/advisor");
+    assert!(advisor.iter().any(|(cmd, _)| cmd == "/advisor"));
+    assert!(advisor.iter().any(|(cmd, _)| cmd == "/advisor status"));
 
     let judge = app.get_suggestions_for("/judge");
     assert!(judge.iter().any(|(cmd, _)| cmd == "/judge"));

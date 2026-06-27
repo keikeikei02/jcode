@@ -73,6 +73,9 @@ impl App {
             "autoreview" => {
                 "/autoreview\nShow autoreview status for this session.\n\n/autoreview on\nEnable end-of-turn autoreview for this session.\n\n/autoreview off\nDisable autoreview for this session.\n\n/autoreview now\nLaunch a headed reviewer immediately in a new window."
             }
+            "advisor" => {
+                "/advisor\nLaunch a one-shot headed advisor session immediately.\n\n/advisor status\nShow advisor mode, model, provider, and read-only output contract.\n\nThe advisor is read-only and must DM back severity, finding, evidence, and suggested_next_action."
+            }
             "autojudge" => {
                 "/autojudge\nShow autojudge status for this session.\n\n/autojudge on\nEnable end-of-turn autojudge for this session. The autojudge acts like a completion manager: it tells the parent agent either to continue with specific next steps or that it is fine to stop.\n\n/autojudge off\nDisable autojudge for this session.\n\n/autojudge now\nLaunch a headed autojudge immediately in a new window."
             }

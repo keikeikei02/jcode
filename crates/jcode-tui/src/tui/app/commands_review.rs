@@ -28,7 +28,10 @@ fn is_judge_session_title(title: Option<&str>) -> bool {
 }
 
 fn is_analysis_feedback_session_title(title: Option<&str>) -> bool {
-    matches!(title, Some("review" | "autoreview" | "judge" | "autojudge"))
+    matches!(
+        title,
+        Some("advisor" | "review" | "autoreview" | "judge" | "autojudge")
+    )
 }
 
 fn resolve_feedback_target_session_id(session_id: &str) -> String {
@@ -540,6 +543,34 @@ Do not ask the user anything unless absolutely necessary. Keep your own session 
     )
 }
 
+pub(super) fn build_advisor_startup_message(parent_session_id: &str) -> String {
+    format!(
+        "You are the one-shot advisor for parent session `{}`.\n\
+Your job is to provide a read-only second opinion on the recent work. You are an advisor, not a worker.\n\
+\n\
+First read only the conversation history you actually need:\n\
+1. Use `conversation_search` with `stats=true` to learn the history size.\n\
+2. Read the most recent turns with `conversation_search turns` (start with roughly the last 6-12 turns, then widen only if needed).\n\
+3. If requirements are unclear, use `conversation_search query` to find the latest relevant user request or acceptance criteria.\n\
+\n\
+{}\
+Then determine whether advisory feedback is needed. Feedback is needed if the recent work changed code, config, docs, tests, tooling behavior, or made technical claims worth validating. If the recent turn was purely conversational or administrative, report `severity: none`.\n\
+\n\
+If feedback is needed, inspect the actual repo changes with targeted read-only commands such as `git diff --stat`, `git diff --name-only`, and focused file reads. Do not edit, fix, dispatch, approve, or continue implementation.\n\
+\n\
+When finished, send exactly one DM to session `{}` using `communicate` with action `dm`. Use this compact schema:\n\
+severity: none | nit | concern | blocker\n\
+finding: <one concise finding or `No issues found`>\n\
+evidence: <file paths, tests, commands, or transcript facts checked>\n\
+suggested_next_action: <what the parent should do next, or `none`>\n\
+\n\
+After sending the DM, stop. Do not ask the user anything unless absolutely necessary. Keep your own session concise.",
+        parent_session_id,
+        review_session_read_only_guardrails(),
+        parent_session_id,
+    )
+}
+
 pub(super) fn build_judge_startup_message(parent_session_id: &str) -> String {
     format!(
         "You are the one-shot judge for parent session `{}`.\n\
@@ -775,6 +806,19 @@ fn launch_review_once_local(app: &mut App) -> anyhow::Result<bool> {
     )
 }
 
+fn launch_advisor_once_local(app: &mut App) -> anyhow::Result<bool> {
+    let (model_override, provider_key_override) = current_review_model_override();
+    let parent_session_id = current_feedback_target_session_id(app);
+    launch_review_window_local(
+        app,
+        "advisor",
+        "Advisor",
+        build_advisor_startup_message(&parent_session_id),
+        model_override,
+        provider_key_override,
+    )
+}
+
 fn launch_autojudge_window_local(app: &mut App) -> anyhow::Result<bool> {
     let parent_session_id = current_feedback_target_session_id(app);
     launch_review_window_local(
@@ -882,6 +926,45 @@ pub(super) fn handle_review_command_local(app: &mut App, trimmed: &str) -> bool 
     }
 
     app.push_display_message(DisplayMessage::error("Usage: /review".to_string()));
+    true
+}
+
+pub(super) fn advisor_status_message(app: &App) -> String {
+    let (model_override, provider_key_override) = current_review_model_override();
+    let model = model_override.unwrap_or_else(|| current_autoreview_model_summary(app));
+    let provider = provider_key_override.unwrap_or_else(|| "current provider".to_string());
+    format!(
+        "Advisor: manual read-only one-shot\nCommand: /advisor\nReviewer model: {}\nProvider: {}\nOutput: severity/finding/evidence/suggested_next_action\nMutation tools: forbidden by advisor prompt",
+        model, provider
+    )
+}
+
+pub(super) fn handle_advisor_command_local(app: &mut App, trimmed: &str) -> bool {
+    if !trimmed.starts_with("/advisor") {
+        return false;
+    }
+
+    let rest = trimmed.strip_prefix("/advisor").unwrap_or_default().trim();
+
+    if rest.is_empty() {
+        if let Err(error) = launch_advisor_once_local(app) {
+            app.push_display_message(DisplayMessage::error(format!(
+                "Failed to launch advisor: {}",
+                error
+            )));
+            app.set_status_notice("Advisor launch failed");
+        }
+        return true;
+    }
+
+    if matches!(rest, "status" | "show") {
+        app.push_display_message(DisplayMessage::system(advisor_status_message(app)));
+        return true;
+    }
+
+    app.push_display_message(DisplayMessage::error(
+        "Usage: /advisor [status]".to_string(),
+    ));
     true
 }
 
