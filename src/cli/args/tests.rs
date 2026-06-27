@@ -77,6 +77,15 @@ fn model_list_subcommand_parses() {
 }
 
 #[test]
+fn status_subcommand_parses() {
+    let args = Args::try_parse_from(["jcode", "status", "--json"]).unwrap();
+    match args.command {
+        Some(Command::Status { json }) => assert!(json),
+        other => panic!("unexpected command: {:?}", other),
+    }
+}
+
+#[test]
 fn session_rename_subcommand_parses() {
     let args = Args::try_parse_from([
         "jcode",

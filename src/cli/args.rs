@@ -227,6 +227,13 @@ pub(crate) enum Command {
         json: bool,
     },
 
+    /// Show consolidated Jcode status for harness/control-center tooling
+    Status {
+        /// Emit JSON instead of plain text
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Self-development mode: run as a canary session on the shared server
     #[command(alias = "selfdev")]
     SelfDev {

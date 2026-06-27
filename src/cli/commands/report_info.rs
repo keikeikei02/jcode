@@ -135,6 +135,35 @@ struct UsageReport {
     providers: Vec<UsageProviderReport>,
 }
 
+#[derive(Debug, Serialize)]
+struct StatusInvocationReport {
+    requested_provider: String,
+    requested_model: Option<String>,
+    provider_profile: Option<String>,
+    tool_profile: Option<String>,
+    tools_allowlist: Option<String>,
+    disabled_tools: Option<String>,
+    disable_base_tools: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct StatusForkPolicyReport {
+    anthropic_oauth_enabled: bool,
+    anthropic_api_key_provider: String,
+    disabled_anthropic_oauth_aliases: Vec<String>,
+    policy_doc: String,
+}
+
+#[derive(Debug, Serialize)]
+struct StatusReport {
+    schema_version: String,
+    version: VersionReport,
+    cwd: String,
+    invocation: StatusInvocationReport,
+    auth: AuthStatusReport,
+    fork_policy: StatusForkPolicyReport,
+}
+
 pub(super) fn run_auth_status_command(emit_json: bool) -> Result<()> {
     let report = build_auth_status_report();
     if emit_json {
@@ -157,7 +186,14 @@ pub(super) fn run_auth_status_command(emit_json: bool) -> Result<()> {
 }
 
 fn build_auth_status_report() -> AuthStatusReport {
-    let status = crate::auth::AuthStatus::check();
+    build_auth_status_report_from_status(crate::auth::AuthStatus::check())
+}
+
+fn build_fast_auth_status_report() -> AuthStatusReport {
+    build_auth_status_report_from_status(crate::auth::AuthStatus::check_fast())
+}
+
+fn build_auth_status_report_from_status(status: crate::auth::AuthStatus) -> AuthStatusReport {
     let validation = crate::auth::validation::load_all();
     let providers = crate::provider_catalog::auth_status_login_providers();
     let reports = providers
@@ -191,6 +227,82 @@ fn build_auth_status_report() -> AuthStatusReport {
         any_available: status.has_any_available(),
         providers: reports,
     }
+}
+
+pub(super) fn run_status_command(
+    provider: &ProviderChoice,
+    model: Option<&str>,
+    emit_json: bool,
+) -> Result<()> {
+    let report = build_status_report(provider, model);
+
+    if emit_json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!("version\t{}", report.version.version);
+        println!("cwd\t{}", report.cwd);
+        println!("provider\t{}", report.invocation.requested_provider);
+        if let Some(model) = report.invocation.requested_model.as_deref() {
+            println!("model\t{}", model);
+        }
+        if let Some(profile) = report.invocation.provider_profile.as_deref() {
+            println!("provider_profile\t{}", profile);
+        }
+        println!(
+            "anthropic_oauth_enabled\t{}",
+            report.fork_policy.anthropic_oauth_enabled
+        );
+        println!("auth_any_available\t{}", report.auth.any_available);
+    }
+
+    Ok(())
+}
+
+fn build_status_report(provider: &ProviderChoice, model: Option<&str>) -> StatusReport {
+    StatusReport {
+        schema_version: "0.1.0".to_string(),
+        version: build_version_report(),
+        cwd: std::env::current_dir()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|_| "unknown".to_string()),
+        invocation: StatusInvocationReport {
+            requested_provider: provider.as_arg_value().to_string(),
+            requested_model: model.map(str::to_string),
+            provider_profile: env_nonempty("JCODE_PROVIDER_PROFILE_NAME"),
+            tool_profile: env_nonempty("JCODE_TOOL_PROFILE"),
+            tools_allowlist: env_nonempty("JCODE_TOOLS"),
+            disabled_tools: env_nonempty("JCODE_DISABLED_TOOLS"),
+            disable_base_tools: env_truthy("JCODE_DISABLE_BASE_TOOLS"),
+        },
+        auth: build_fast_auth_status_report(),
+        fork_policy: StatusForkPolicyReport {
+            anthropic_oauth_enabled: false,
+            anthropic_api_key_provider: "anthropic-api".to_string(),
+            disabled_anthropic_oauth_aliases: vec![
+                "claude-oauth".to_string(),
+                "anthropic-oauth".to_string(),
+                "claude-oauth:<model>".to_string(),
+            ],
+            policy_doc: "docs/JCODE_FORK_POLICY.md".to_string(),
+        },
+    }
+}
+
+fn env_nonempty(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn env_truthy(key: &str) -> bool {
+    std::env::var(key)
+        .ok()
+        .map(|value| {
+            let value = value.trim();
+            !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false")
+        })
+        .unwrap_or(false)
 }
 
 pub(super) async fn run_auth_doctor_command(
@@ -413,18 +525,7 @@ pub(super) async fn run_provider_current_command(
 }
 
 pub(super) fn run_version_command(emit_json: bool) -> Result<()> {
-    let report = VersionReport {
-        version: jcode_build_meta::VERSION.to_string(),
-        semver: jcode_build_meta::SEMVER.to_string(),
-        base_semver: jcode_build_meta::BASE_SEMVER.to_string(),
-        update_semver: jcode_build_meta::UPDATE_SEMVER.to_string(),
-        git_hash: jcode_build_meta::GIT_HASH.to_string(),
-        git_tag: jcode_build_meta::GIT_TAG.to_string(),
-        build_time: crate::build::current_binary_build_time_string()
-            .unwrap_or_else(|| "unknown".to_string()),
-        git_date: jcode_build_meta::GIT_DATE.to_string(),
-        release_build: jcode_build_meta::is_release_build(),
-    };
+    let report = build_version_report();
 
     if emit_json {
         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -441,6 +542,21 @@ pub(super) fn run_version_command(emit_json: bool) -> Result<()> {
     }
 
     Ok(())
+}
+
+fn build_version_report() -> VersionReport {
+    VersionReport {
+        version: jcode_build_meta::VERSION.to_string(),
+        semver: jcode_build_meta::SEMVER.to_string(),
+        base_semver: jcode_build_meta::BASE_SEMVER.to_string(),
+        update_semver: jcode_build_meta::UPDATE_SEMVER.to_string(),
+        git_hash: jcode_build_meta::GIT_HASH.to_string(),
+        git_tag: jcode_build_meta::GIT_TAG.to_string(),
+        build_time: crate::build::current_binary_build_time_string()
+            .unwrap_or_else(|| "unknown".to_string()),
+        git_date: jcode_build_meta::GIT_DATE.to_string(),
+        release_build: jcode_build_meta::is_release_build(),
+    }
 }
 
 pub(super) async fn run_usage_command(emit_json: bool) -> Result<()> {
@@ -764,5 +880,28 @@ mod tests {
                 .iter()
                 .any(|line| { line == "Review current state: jcode auth status --json" })
         );
+    }
+
+    #[test]
+    fn status_report_includes_invocation_auth_and_fork_policy() {
+        let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().expect("sandbox");
+        crate::auth::AuthStatus::invalidate_cache();
+
+        let report = build_status_report(&ProviderChoice::AnthropicApi, Some("claude-test"));
+
+        assert_eq!(report.schema_version, "0.1.0");
+        assert_eq!(report.invocation.requested_provider, "anthropic-api");
+        assert_eq!(report.invocation.requested_model.as_deref(), Some("claude-test"));
+        assert!(!report.fork_policy.anthropic_oauth_enabled);
+        assert!(report
+            .fork_policy
+            .disabled_anthropic_oauth_aliases
+            .iter()
+            .any(|alias| alias == "claude-oauth"));
+        assert!(report
+            .auth
+            .providers
+            .iter()
+            .any(|provider| provider.id == "anthropic-api"));
     }
 }

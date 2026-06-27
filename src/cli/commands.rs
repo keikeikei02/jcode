@@ -2058,6 +2058,14 @@ pub fn run_auth_status_command(emit_json: bool) -> Result<()> {
     report_info::run_auth_status_command(emit_json)
 }
 
+pub fn run_status_command(
+    provider: &super::provider_init::ProviderChoice,
+    model: Option<&str>,
+    emit_json: bool,
+) -> Result<()> {
+    report_info::run_status_command(provider, model, emit_json)
+}
+
 pub async fn run_auth_doctor_command(
     provider_arg: Option<&str>,
     validate: bool,

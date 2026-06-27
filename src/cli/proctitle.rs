@@ -20,6 +20,7 @@ pub(crate) fn initial_title(args: &Args) -> String {
         Some(Command::Update) => "jcode update".to_string(),
         Some(Command::Version { .. }) => "jcode version".to_string(),
         Some(Command::Usage { .. }) => "jcode usage".to_string(),
+        Some(Command::Status { .. }) => "jcode status".to_string(),
         Some(Command::SelfDev { .. }) => "jcode:selfdev".to_string(),
         Some(Command::Debug { .. }) => "jcode debug".to_string(),
         Some(Command::Auth(_)) => "jcode auth".to_string(),
@@ -114,6 +115,14 @@ mod tests {
         with_selfdev_env_removed(|| {
             let args = Args::parse_from(["jcode", "self-dev"]);
             assert_eq!(initial_title(&args), "jcode:selfdev");
+        });
+    }
+
+    #[test]
+    fn initial_title_labels_status_command() {
+        with_selfdev_env_removed(|| {
+            let args = Args::parse_from(["jcode", "status", "--json"]);
+            assert_eq!(initial_title(&args), "jcode status");
         });
     }
 }
