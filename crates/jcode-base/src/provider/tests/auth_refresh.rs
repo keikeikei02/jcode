@@ -167,7 +167,7 @@ fn test_on_auth_changed_refreshes_existing_openai_provider_credentials() {
 }
 
 #[test]
-fn test_on_auth_changed_hot_initializes_anthropic_and_marks_routes_available() {
+fn test_on_auth_changed_does_not_hot_initialize_anthropic_from_oauth_only() {
     with_clean_provider_test_env(|| {
         let runtime = enter_test_runtime();
         let _enter = runtime.enter();
@@ -203,9 +203,12 @@ fn test_on_auth_changed_hot_initializes_anthropic_and_marks_routes_available() {
 
         provider.on_auth_changed();
 
-        assert!(provider.anthropic_provider().is_some());
+        assert!(provider.anthropic_provider().is_none());
+        assert!(provider.model_routes().iter().all(|route| {
+            !(route.provider == "Anthropic" && route.api_method == "claude-oauth")
+        }));
         assert!(provider.model_routes().iter().any(|route| {
-            route.provider == "Anthropic" && route.api_method == "claude-oauth" && route.available
+            route.provider == "Anthropic" && route.api_method == "claude-api" && !route.available
         }));
     });
 }
@@ -297,16 +300,12 @@ fn test_anthropic_model_routes_keep_plain_4_6_available_without_extra_usage() {
             forced_provider: Some(ActiveProvider::Claude),
         };
 
-        crate::auth::claude::upsert_account(crate::auth::claude::AnthropicAccount {
-            label: "claude-1".to_string(),
-            access: "test-access-token".to_string(),
-            refresh: "test-refresh-token".to_string(),
-            expires: i64::MAX,
-            email: None,
-            scopes: Vec::new(),
-            subscription_type: None,
-        })
-        .expect("save test Claude auth");
+        crate::provider_catalog::save_env_value_to_env_file(
+            "ANTHROPIC_API_KEY",
+            "anthropic.env",
+            Some("sk-ant-test-key"),
+        )
+        .expect("save test Anthropic API key");
 
         provider.on_auth_changed();
 
@@ -315,7 +314,7 @@ fn test_anthropic_model_routes_keep_plain_4_6_available_without_extra_usage() {
             .iter()
             .find(|route| {
                 route.provider == "Anthropic"
-                    && route.api_method == "claude-oauth"
+                    && route.api_method == "claude-api"
                     && route.model == "claude-opus-4-6"
             })
             .expect("plain opus route");
@@ -326,7 +325,7 @@ fn test_anthropic_model_routes_keep_plain_4_6_available_without_extra_usage() {
             .iter()
             .find(|route| {
                 route.provider == "Anthropic"
-                    && route.api_method == "claude-oauth"
+                    && route.api_method == "claude-api"
                     && route.model == "claude-opus-4-6[1m]"
             })
             .expect("1m opus route");

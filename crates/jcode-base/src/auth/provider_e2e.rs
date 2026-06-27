@@ -2506,9 +2506,7 @@ mod tests {
     }
 
     #[test]
-    fn native_doctor_supports_claude_and_antigravity() {
-        assert!(native_doctor_supports_provider("claude"));
-        assert!(native_doctor_supports_provider("anthropic"));
+    fn native_doctor_supports_antigravity() {
         assert!(native_doctor_supports_provider("antigravity"));
         // OpenAI-compatible profiles are driven by the generic doctor, not the
         // native path.

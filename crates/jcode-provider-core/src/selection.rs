@@ -164,8 +164,8 @@ pub fn cli_provider_arg_for_session_key(key: &str) -> Option<&'static str> {
 pub fn explicit_model_provider_prefix(model: &str) -> Option<(ActiveProvider, &'static str, &str)> {
     if let Some(rest) = model.strip_prefix("claude-api:") {
         Some((ActiveProvider::Claude, "claude-api:", rest))
-    } else if let Some(rest) = model.strip_prefix("claude-oauth:") {
-        Some((ActiveProvider::Claude, "claude-oauth:", rest))
+    } else if model.strip_prefix("claude-oauth:").is_some() {
+        None
     } else if let Some(rest) = model.strip_prefix("claude:") {
         Some((ActiveProvider::Claude, "claude:", rest))
     } else if let Some(rest) = model.strip_prefix("anthropic:") {
@@ -361,12 +361,12 @@ mod tests {
             cli_provider_arg_for_session_key("claude-api"),
             Some("anthropic-api")
         );
-        // Anthropic OAuth -> claude.
+        // Anthropic OAuth is disabled.
+        assert_eq!(cli_provider_arg_for_session_key("claude-oauth"), None);
         assert_eq!(
-            cli_provider_arg_for_session_key("claude-oauth"),
-            Some("claude")
+            cli_provider_arg_for_session_key("claude"),
+            Some("anthropic-api")
         );
-        assert_eq!(cli_provider_arg_for_session_key("claude"), Some("claude"));
         // OpenAI variants.
         assert_eq!(
             cli_provider_arg_for_session_key("openai-oauth"),
@@ -414,12 +414,6 @@ mod tests {
                 "claude-api:sonnet",
                 ActiveProvider::Claude,
                 "claude-api:",
-                "sonnet",
-            ),
-            (
-                "claude-oauth:sonnet",
-                ActiveProvider::Claude,
-                "claude-oauth:",
                 "sonnet",
             ),
             ("claude:sonnet", ActiveProvider::Claude, "claude:", "sonnet"),
@@ -484,6 +478,7 @@ mod tests {
             assert_eq!(prefix, expected_prefix, "{raw}");
             assert_eq!(model, expected_model, "{raw}");
         }
+        assert_eq!(explicit_model_provider_prefix("claude-oauth:sonnet"), None);
         assert_eq!(explicit_model_provider_prefix("unknown:sonnet"), None);
     }
 

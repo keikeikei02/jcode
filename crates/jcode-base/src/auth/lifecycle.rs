@@ -709,8 +709,8 @@ pub fn normalized_auth_provider_id(provider_hint: Option<&str>) -> Option<&'stat
 
 fn normalized_login_provider_id(provider_id: &str) -> Option<&'static str> {
     match provider_id.trim().to_ascii_lowercase().as_str() {
-        "claude" | "anthropic" => Some("claude"),
-        "anthropic-api" | "claude-api" | "anthropic-key" | "claude-key" => Some("claude-api"),
+        "claude" | "anthropic" | "anthropic-api" | "claude-api" | "anthropic-key"
+        | "claude-key" => Some("claude-api"),
         "openai" => Some("openai"),
         "openai-api" | "openai-key" | "openai-apikey" | "openai-platform" | "platform-openai" => {
             Some("openai-api")
@@ -887,7 +887,7 @@ pub fn model_switch_request_for_provider_id(
         {
             format!("{}:{}", profile_id, model)
         }
-        Some("claude") => format!("claude-oauth:{}", model),
+        Some("claude") => format!("claude-api:{}", model),
         Some("claude-api") => format!("claude-api:{}", model),
         Some("openai") => format!("openai-oauth:{}", model),
         Some("openai-api") => format!("openai-api:{}", model),
@@ -952,11 +952,11 @@ mod tests {
     fn direct_auth_catalog_matching_preserves_oauth_vs_api_key_route_identity() {
         for (provider_id, provider_label, matching_provider, matching_method, stale_method) in [
             (
-                "claude",
-                "Anthropic/Claude",
-                "Anthropic",
-                "claude-oauth",
                 "claude-api",
+                "Anthropic API",
+                "Anthropic",
+                "claude-api",
+                "claude-oauth",
             ),
             (
                 "claude-api",
@@ -1027,8 +1027,8 @@ mod tests {
     #[test]
     fn direct_login_provider_ids_are_normalized_with_display_labels() {
         for (hint, normalized, label) in [
-            ("claude", "claude", "Anthropic/Claude"),
-            ("anthropic", "claude", "Anthropic/Claude"),
+            ("claude", "claude-api", "Anthropic API"),
+            ("anthropic", "claude-api", "Anthropic API"),
             ("anthropic-api", "claude-api", "Anthropic API"),
             ("claude-api", "claude-api", "Anthropic API"),
             ("openai", "openai", "OpenAI"),
@@ -1084,7 +1084,6 @@ mod tests {
         ]);
 
         for (provider, runtime, active) in [
-            ("claude", "claude", "claude"),
             ("claude-api", "claude-api", "claude"),
             ("openai", "openai", "openai"),
             ("openai-api", "openai-api", "openai"),
@@ -1134,7 +1133,7 @@ mod tests {
                     Some(("jcode", "jcode", "openrouter", "openrouter"))
                 }
                 crate::provider_catalog::LoginProviderTarget::Claude => {
-                    Some(("claude", "claude", "claude", "claude-oauth"))
+                    Some(("claude-api", "claude-api", "claude", "claude-api"))
                 }
                 crate::provider_catalog::LoginProviderTarget::ClaudeApiKey => {
                     Some(("claude-api", "claude-api", "claude", "claude-api"))
@@ -1222,7 +1221,6 @@ mod tests {
         }
 
         for expected in [
-            "claude",
             "anthropic-api",
             "openai",
             "openai-api",
@@ -1256,8 +1254,8 @@ mod tests {
     #[test]
     fn model_switch_request_is_provider_explicit_for_all_auth_providers() {
         for (provider, expected) in [
-            ("claude", "claude-oauth:shared-model"),
-            ("anthropic", "claude-oauth:shared-model"),
+            ("claude", "claude-api:shared-model"),
+            ("anthropic", "claude-api:shared-model"),
             ("anthropic-api", "claude-api:shared-model"),
             ("openai", "openai-oauth:shared-model"),
             ("openai-api", "openai-api:shared-model"),
@@ -1451,17 +1449,17 @@ mod tests {
     }
 
     #[test]
-    fn post_auth_model_selection_prefers_claude_oauth_flagship() {
+    fn post_auth_model_selection_prefers_anthropic_api_flagship() {
         let activation = AuthActivationResult {
-            provider_id: Some("claude".to_string()),
-            provider_label: Some("Anthropic".to_string()),
+            provider_id: Some("claude-api".to_string()),
+            provider_label: Some("Anthropic API".to_string()),
             activated_model: None,
             expected_runtime: None,
             expected_catalog_namespace: None,
         };
         let routes = vec![
-            route("claude-haiku-4-5", "Anthropic", "claude-oauth", true),
-            route("claude-opus-4-8", "Anthropic", "claude-oauth", true),
+            route("claude-haiku-4-5", "Anthropic", "claude-api", true),
+            route("claude-opus-4-8", "Anthropic", "claude-api", true),
         ];
 
         assert_eq!(
@@ -1830,7 +1828,6 @@ mod tests {
     /// auto-select the wrong default. Kept here as the single source of truth
     /// the exhaustive walk asserts against.
     const RANKED_PROVIDER_IDS: &[&str] = &[
-        "claude",
         "claude-api",
         "openai",
         "openai-api",
@@ -1898,8 +1895,8 @@ mod tests {
         // (provider_id, api_method, provider_display, cheap_first_routes, expected flagship)
         let cases: &[(&str, &str, &str, &[&str], &str)] = &[
             (
-                "claude",
-                "claude-oauth",
+                "claude-api",
+                "claude-api",
                 "Anthropic",
                 &["claude-haiku-4-5", "claude-sonnet-4-6", "claude-opus-4-8"],
                 "claude-opus-4-8",

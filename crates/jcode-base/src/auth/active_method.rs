@@ -87,7 +87,10 @@ pub fn resolve_dual_credential_auth(
 
     let (has_oauth, has_api_key) = match dual {
         jcode_provider_core::DualAuthProvider::Anthropic => {
-            let has_oauth = auth.anthropic.has_oauth;
+            // Anthropic OAuth / Claude subscription-token auth is disabled in
+            // jcode. Ignore any stale in-memory OAuth probe and expose only the
+            // direct API-key route.
+            let has_oauth = false;
             // `has_api_key` already folds in the ANTHROPIC_API_KEY env var via the
             // auth probe, but re-check defensively so an env-only key set after the
             // cached snapshot still reports honestly.
@@ -134,11 +137,12 @@ mod tests {
     }
 
     #[test]
-    fn anthropic_auto_prefers_oauth_when_both_present() {
+    fn anthropic_auto_ignores_oauth_when_both_present() {
         let auth = anthropic(true, true);
         let resolved = resolve_dual_credential_auth(ActiveProvider::Claude, &auth, None).unwrap();
-        assert_eq!(resolved.active, ActiveCredential::OAuth);
-        assert!(resolved.has_both());
+        assert_eq!(resolved.active, ActiveCredential::ApiKey);
+        assert!(!resolved.has_oauth);
+        assert!(!resolved.has_both());
     }
 
     #[test]
@@ -159,15 +163,14 @@ mod tests {
         assert!(resolved.explicit);
         let resolved =
             resolve_dual_credential_auth(ActiveProvider::Claude, &auth, Some("anthropic")).unwrap();
-        assert_eq!(resolved.active, ActiveCredential::OAuth);
+        assert_eq!(resolved.active, ActiveCredential::ApiKey);
         assert!(resolved.explicit);
     }
 
     #[test]
-    fn auto_resolution_is_not_marked_explicit() {
+    fn anthropic_oauth_only_is_unconfigured() {
         let auth = anthropic(true, false);
-        let resolved = resolve_dual_credential_auth(ActiveProvider::Claude, &auth, None).unwrap();
-        assert!(!resolved.explicit);
+        assert!(resolve_dual_credential_auth(ActiveProvider::Claude, &auth, None).is_none());
     }
 
     #[test]

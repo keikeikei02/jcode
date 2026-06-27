@@ -421,7 +421,7 @@ impl AnthropicCredentialMode {
             jcode_provider_core::DualAuthProvider::Anthropic,
         ) {
             Some(jcode_provider_core::AuthMode::ApiKey) => Self::ApiKey,
-            Some(jcode_provider_core::AuthMode::Oauth) => Self::OAuth,
+            Some(jcode_provider_core::AuthMode::Oauth) => Self::ApiKey,
             None => Self::Auto,
         }
     }
@@ -432,7 +432,7 @@ impl AnthropicCredentialMode {
         use jcode_provider_core::{AuthMode, AuthRoute};
         match self {
             Self::Auto => None,
-            Self::OAuth => Some(AuthRoute::anthropic(AuthMode::Oauth)),
+            Self::OAuth => Some(AuthRoute::anthropic(AuthMode::ApiKey)),
             Self::ApiKey => Some(AuthRoute::anthropic(AuthMode::ApiKey)),
         }
     }
@@ -803,14 +803,12 @@ impl AnthropicProvider {
             return Ok((key, false)); // false = not OAuth
         }
 
-        // Auto mode prefers OAuth (Claude subscription) when credentials are
-        // available, falling back to the direct API key. This matches the
-        // OpenAI provider's OAuth-first Auto behavior and what most Claude
-        // Max/Pro users expect.
-        if matches!(mode, AnthropicCredentialMode::Auto)
-            && auth::claude::load_credentials().is_err()
-            && let Ok(key) = load_anthropic_api_key()
-        {
+        // Auto mode is API-key-only for Anthropic in this fork. OAuth support is
+        // retained only for explicit doctor/legacy probes and must never be
+        // selected implicitly because Claude subscription-token routing is
+        // disabled by policy.
+        if matches!(mode, AnthropicCredentialMode::Auto) {
+            let key = load_anthropic_api_key()?;
             return Ok((key, false));
         }
 
@@ -1258,7 +1256,8 @@ impl Provider for AnthropicProvider {
                     crate::logging::info(
                         "Anthropic OAuth model catalog auth failed; forcing token refresh and retrying...",
                     );
-                    let refreshed_token = force_refresh_oauth_token(Arc::clone(&self.credentials)).await?;
+                    let refreshed_token =
+                        force_refresh_oauth_token(Arc::clone(&self.credentials)).await?;
                     crate::provider::fetch_anthropic_model_catalog_oauth(&refreshed_token).await
                 }
                 Err(err) => Err(err),

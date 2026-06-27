@@ -94,8 +94,8 @@ impl MultiProvider {
             }
         }
 
-        let has_claude_creds =
-            auth::claude::load_credentials().is_ok() || anthropic::has_anthropic_api_key();
+        let has_claude_oauth = auth::claude::load_credentials().is_ok();
+        let has_anthropic_api_key = anthropic::has_anthropic_api_key();
         let has_openai_creds = auth::codex::load_credentials().is_ok();
         let has_copilot_api = provider_state.auth_status().copilot_has_api_token;
         let has_antigravity_creds = auth::antigravity::load_tokens().is_ok();
@@ -116,7 +116,7 @@ impl MultiProvider {
             );
         }
 
-        let claude = if has_claude_creds && use_claude_cli {
+        let claude = if has_claude_oauth && use_claude_cli {
             crate::logging::info(
                 "Using deprecated Claude CLI provider (forced by JCODE_USE_CLAUDE_CLI=1)",
             );
@@ -125,7 +125,7 @@ impl MultiProvider {
             None
         };
 
-        let anthropic = if has_claude_creds && !use_claude_cli {
+        let anthropic = if has_anthropic_api_key && !use_claude_cli {
             Some(Arc::new(anthropic::AnthropicProvider::new()))
         } else {
             None

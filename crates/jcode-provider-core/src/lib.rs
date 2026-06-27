@@ -651,8 +651,9 @@ impl RouteSelection {
     pub fn routed_model_spec(&self) -> String {
         let model = self.model.trim();
         match &self.runtime_key {
-            RuntimeKey::ClaudeOAuth => format!("claude-oauth:{model}"),
-            RuntimeKey::AnthropicApiKey => format!("claude-api:{model}"),
+            // Anthropic OAuth/subscription routing is disabled in this fork.
+            // Stale serialized route selections fail closed to the API-key path.
+            RuntimeKey::ClaudeOAuth | RuntimeKey::AnthropicApiKey => format!("claude-api:{model}"),
             RuntimeKey::OpenAIOAuth => format!("openai-oauth:{model}"),
             RuntimeKey::OpenAIApiKey => format!("openai-api:{model}"),
             RuntimeKey::OpenAiCompatible {
@@ -885,16 +886,10 @@ pub fn model_route_provider_matches_key(
     // Fold the dual-auth (Anthropic/OpenAI OAuth-vs-API) vocabularies onto their
     // canonical session key first, so a config `default_provider =
     // "anthropic-api"` matches a route whose key is `claude-api` -- while still
-    // keeping the API-vs-OAuth distinction (`claude-api` must NOT match
-    // `claude-oauth`/`claude`). Without this fold the two spellings of the same
-    // route normalize differently ("anthropicapi" != "claudeapi") and the model
-    // picker fails to mark the user's actual default route.
-    //
-    // Only the explicit-credential desired keys (`claude-api`, `openai-oauth`,
-    // ...) get this strict treatment. A bare desired alias (`claude`,
-    // `anthropic`, `openai`) pins no credential, so it keeps the historical
-    // auth-method-agnostic label match below and can light up either route.
-    let desired_pins_credential = AuthRoute::parse_explicit_credential_prefix(desired_provider);
+    // keeping the API-vs-OAuth distinction. Bare aliases are policy-bearing here:
+    // in this fork `claude`/`anthropic` means Anthropic API-key, not Claude OAuth.
+    let desired_pins_credential = AuthRoute::parse(desired_provider)
+        .or_else(|| AuthRoute::parse_explicit_credential_prefix(desired_provider));
     if let Some(desired_route) = desired_pins_credential {
         let desired_key = desired_route.session_provider_key();
         if let Some(route_provider_key) = route_provider_key {
@@ -934,10 +929,8 @@ pub fn model_route_metadata_is_recommended(
                 && model_route_provider_labels_match(provider, "openai")
         }
         "claude-opus-4-8" => {
-            matches!(
-                &api_method,
-                ModelRouteApiMethod::ClaudeOAuth | ModelRouteApiMethod::AnthropicApiKey
-            ) && model_route_provider_labels_match(provider, "anthropic")
+            matches!(&api_method, ModelRouteApiMethod::AnthropicApiKey)
+                && model_route_provider_labels_match(provider, "anthropic")
         }
         _ => false,
     }
@@ -1236,6 +1229,17 @@ mod tests {
     }
 
     #[test]
+    fn claude_oauth_api_method_stays_opaque_when_policy_disabled() {
+        for value in ["claude-oauth", "anthropic-oauth", " Claude-OAuth "] {
+            assert_eq!(
+                ModelRouteApiMethod::parse(value),
+                ModelRouteApiMethod::Other(value.trim().to_string()),
+                "{value:?} must not parse as an active Anthropic OAuth route",
+            );
+        }
+    }
+
+    #[test]
     fn model_route_provider_label_matching_uses_aliases_without_substring_false_positives() {
         assert!(model_route_provider_labels_match("Anthropic", "Claude"));
         assert!(model_route_provider_labels_match("auto", "OpenRouter"));
@@ -1260,7 +1264,10 @@ mod tests {
             "Cerebras Cloud",
             "CEREBRAS"
         ));
-        assert!(model_route_provider_matches_key(
+        // Anthropic routes without an explicit route key are ambiguous under the
+        // no-OAuth fork policy, so they must not satisfy a Claude/Anthropic
+        // default by label alone.
+        assert!(!model_route_provider_matches_key(
             None,
             "Anthropic",
             "Claude"
@@ -1306,10 +1313,9 @@ mod tests {
             "openai-api",
         ));
 
-        // A bare provider default pins no credential, so it keeps the historical
-        // auth-method-agnostic behavior: it matches either dual-auth route via
-        // the label fallback (model identity still narrows the picker default).
-        assert!(model_route_provider_matches_key(
+        // A bare Claude/Anthropic default is policy-bearing in this fork: it
+        // resolves to the API-key route and must not light up stale OAuth routes.
+        assert!(!model_route_provider_matches_key(
             Some("claude-oauth"),
             "Anthropic",
             "claude",
@@ -1318,6 +1324,21 @@ mod tests {
             Some("claude-api"),
             "Anthropic",
             "claude",
+        ));
+        assert!(model_route_provider_matches_key(
+            Some("anthropic-api-key"),
+            "Anthropic",
+            "anthropic",
+        ));
+        assert!(model_route_provider_matches_key(
+            Some("openai-oauth"),
+            "OpenAI",
+            "openai",
+        ));
+        assert!(!model_route_provider_matches_key(
+            Some("openai-api"),
+            "OpenAI",
+            "openai",
         ));
     }
 
@@ -1344,7 +1365,7 @@ mod tests {
             "openai-oauth",
             false
         ));
-        assert!(model_route_metadata_is_recommended(
+        assert!(!model_route_metadata_is_recommended(
             "claude-opus-4-8",
             "Anthropic",
             "claude-oauth",
@@ -1356,7 +1377,7 @@ mod tests {
             "claude-api",
             true
         ));
-        assert!(model_route_metadata_is_recommended(
+        assert!(!model_route_metadata_is_recommended(
             "claude-opus-4-8",
             "Anthropic",
             "claude-oauth",

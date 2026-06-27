@@ -62,14 +62,14 @@ pub use jcode_provider_core::{
 };
 pub use jcode_provider_core::{ProviderFailoverPrompt, parse_failover_prompt_message};
 pub use route_builders::{
-    build_anthropic_oauth_route, build_copilot_route, build_openai_api_key_route,
-    build_openai_oauth_route, build_openrouter_auto_route, build_openrouter_endpoint_route,
+    build_copilot_route, build_openai_api_key_route, build_openai_oauth_route,
+    build_openrouter_auto_route, build_openrouter_endpoint_route,
     build_openrouter_fallback_provider_route, is_listable_model_name,
     listable_model_names_from_routes, openrouter_catalog_model_id,
 };
 pub(crate) use routing::{
-    anthropic_api_key_route_availability, anthropic_oauth_route_availability,
-    is_transient_transport_error, should_eager_detect_copilot_tier,
+    anthropic_api_key_route_availability, is_transient_transport_error,
+    should_eager_detect_copilot_tier,
 };
 
 /// Process-wide handle to the live agent provider.
@@ -281,11 +281,10 @@ pub use self::models::{
     note_openai_model_catalog_refresh_attempt, persist_anthropic_model_catalog,
     persist_openai_model_catalog, populate_account_models, populate_anthropic_models,
     populate_context_limits, populate_context_limits_from_config, provider_for_model,
-    provider_for_model_with_hint,
-    provider_unavailability_detail_for_account, record_model_unavailable_for_account,
-    record_provider_unavailable_for_account, refresh_openai_model_catalog_in_background,
-    resolve_model_capabilities, should_refresh_anthropic_model_catalog,
-    should_refresh_openai_model_catalog,
+    provider_for_model_with_hint, provider_unavailability_detail_for_account,
+    record_model_unavailable_for_account, record_provider_unavailable_for_account,
+    refresh_openai_model_catalog_in_background, resolve_model_capabilities,
+    should_refresh_anthropic_model_catalog, should_refresh_openai_model_catalog,
 };
 pub use self::selection::DefaultModelSelection;
 use self::selection::{ActiveProvider, ProviderAvailability};
@@ -542,9 +541,8 @@ impl MultiProvider {
                     .map(|anthropic| match anthropic.credential_mode_snapshot() {
                         anthropic::AnthropicCredentialMode::ApiKey => true,
                         anthropic::AnthropicCredentialMode::OAuth => false,
-                        anthropic::AnthropicCredentialMode::Auto => {
-                            crate::auth::claude::load_credentials().is_err()
-                        }
+                        // Auto is API-key-only for Anthropic in this fork.
+                        anthropic::AnthropicCredentialMode::Auto => true,
                     })
                     .unwrap_or(false);
                 if uses_api_key {
@@ -892,12 +890,11 @@ impl MultiProvider {
                     Some(Arc::new(claude::ClaudeProvider::new()));
             }
         } else if self.anthropic_provider().is_none()
-            && (crate::auth::claude::load_credentials().is_ok()
-                || crate::provider_catalog::load_api_key_from_env_or_config(
-                    "ANTHROPIC_API_KEY",
-                    "anthropic.env",
-                )
-                .is_some())
+            && crate::provider_catalog::load_api_key_from_env_or_config(
+                "ANTHROPIC_API_KEY",
+                "anthropic.env",
+            )
+            .is_some()
         {
             crate::logging::info("Hot-initialized Anthropic provider after auth change");
             *self
@@ -1077,17 +1074,15 @@ impl MultiProvider {
         }) && let Some(selection) =
             Self::resolve_config_provider_selection(pref, crate::config::config())
         {
-            // A dual-auth config provider key (`anthropic-api`, `claude-oauth`,
-            // `openai-api`, ...) also pins the OAuth-vs-API credential. Carry
-            // that through so the active credential -- and every surface that
-            // reads it (header auth tag, model picker) -- matches the route the
-            // user configured, instead of leaving the provider in Auto mode
-            // (which prefers OAuth) and silently mislabeling an API default.
+            // A dual-auth config provider key (`anthropic-api`, `openai-api`,
+            // ...) also pins the OAuth-vs-API credential. Carry that through so
+            // the active credential -- and every surface that reads it (header
+            // auth tag, model picker) -- matches the route the user configured.
             //
             // Bare provider keys (`claude`, `anthropic`, `openai`) intentionally
-            // do NOT pin a credential: they keep Auto mode (so an API-only user
-            // with `default_provider = "claude"` still resolves their key
-            // instead of failing to load absent OAuth credentials).
+            // do NOT pin a credential. For Anthropic, Auto still resolves to the
+            // API-key path in this fork; for OpenAI, Auto keeps the existing
+            // OAuth-first behavior.
             let pinned = jcode_provider_core::AuthRoute::parse_explicit_credential_prefix(pref);
             let anthropic_credential_mode = pinned.and_then(|route| {
                 matches!(
@@ -1300,15 +1295,8 @@ impl Provider for MultiProvider {
                 Some(match anthropic.credential_mode_snapshot() {
                     anthropic::AnthropicCredentialMode::OAuth => ResolvedCredential::Oauth,
                     anthropic::AnthropicCredentialMode::ApiKey => ResolvedCredential::ApiKey,
-                    // Auto prefers OAuth (Claude subscription) when available,
-                    // otherwise falls back to the API key. Mirror that exactly.
-                    anthropic::AnthropicCredentialMode::Auto => {
-                        if crate::auth::claude::load_credentials().is_ok() {
-                            ResolvedCredential::Oauth
-                        } else {
-                            ResolvedCredential::ApiKey
-                        }
-                    }
+                    // Auto is API-key-only for Anthropic in this fork.
+                    anthropic::AnthropicCredentialMode::Auto => ResolvedCredential::ApiKey,
                 })
             }
             ActiveProvider::OpenAI => {
@@ -1405,6 +1393,15 @@ impl Provider for MultiProvider {
         {
             self.ensure_provider_lock_allows_openai_compatible_profile(requested_model)?;
             return self.set_model_on_openai_compatible_profile(profile, target_model);
+        }
+
+        let requested_model_lower = requested_model.to_ascii_lowercase();
+        if requested_model_lower.starts_with("claude-oauth:")
+            || requested_model_lower.starts_with("anthropic-oauth:")
+        {
+            anyhow::bail!(
+                "Anthropic OAuth model prefixes are disabled in this jcode fork; use claude-api:<model> with ANTHROPIC_API_KEY"
+            );
         }
 
         // Provider-prefixed model names are explicit routing directives. They
