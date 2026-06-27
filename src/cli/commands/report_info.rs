@@ -1,5 +1,6 @@
 use anyhow::Result;
 use serde::Serialize;
+use std::path::Path;
 use std::time::Duration;
 
 use crate::cli::provider_init::{self, ProviderChoice};
@@ -155,11 +156,32 @@ struct StatusForkPolicyReport {
 }
 
 #[derive(Debug, Serialize)]
+struct StatusContextFileReport {
+    kind: String,
+    scope: String,
+    label: String,
+    path: String,
+    loaded: bool,
+    chars: Option<usize>,
+    content_hash: Option<String>,
+    cache_key: Option<String>,
+    precedence: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct StatusContextReport {
+    working_dir: String,
+    files: Vec<StatusContextFileReport>,
+    warnings: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
 struct StatusReport {
     schema_version: String,
     version: VersionReport,
     cwd: String,
     invocation: StatusInvocationReport,
+    context: StatusContextReport,
     auth: AuthStatusReport,
     fork_policy: StatusForkPolicyReport,
 }
@@ -259,12 +281,21 @@ pub(super) fn run_status_command(
 }
 
 fn build_status_report(provider: &ProviderChoice, model: Option<&str>) -> StatusReport {
+    let working_dir = std::env::current_dir().ok();
+    build_status_report_for_working_dir(provider, model, working_dir.as_deref())
+}
+
+fn build_status_report_for_working_dir(
+    provider: &ProviderChoice,
+    model: Option<&str>,
+    working_dir: Option<&Path>,
+) -> StatusReport {
     StatusReport {
         schema_version: "0.1.0".to_string(),
         version: build_version_report(),
-        cwd: std::env::current_dir()
+        cwd: working_dir
             .map(|path| path.display().to_string())
-            .unwrap_or_else(|_| "unknown".to_string()),
+            .unwrap_or_else(|| "unknown".to_string()),
         invocation: StatusInvocationReport {
             requested_provider: provider.as_arg_value().to_string(),
             requested_model: model.map(str::to_string),
@@ -274,6 +305,7 @@ fn build_status_report(provider: &ProviderChoice, model: Option<&str>) -> Status
             disabled_tools: env_nonempty("JCODE_DISABLED_TOOLS"),
             disable_base_tools: env_truthy("JCODE_DISABLE_BASE_TOOLS"),
         },
+        context: build_status_context_report(working_dir),
         auth: build_fast_auth_status_report(),
         fork_policy: StatusForkPolicyReport {
             anthropic_oauth_enabled: false,
@@ -285,6 +317,40 @@ fn build_status_report(provider: &ProviderChoice, model: Option<&str>) -> Status
             ],
             policy_doc: "docs/JCODE_FORK_POLICY.md".to_string(),
         },
+    }
+}
+
+fn build_status_context_report(working_dir: Option<&Path>) -> StatusContextReport {
+    let files: Vec<StatusContextFileReport> = crate::prompt::discover_context_files_from_dir(working_dir)
+        .into_iter()
+        .map(|file| StatusContextFileReport {
+            kind: file.kind,
+            scope: file.scope,
+            label: file.label,
+            path: file.path.display().to_string(),
+            loaded: file.loaded,
+            chars: file.chars,
+            content_hash: file.content_hash,
+            cache_key: file.cache_key,
+            precedence: file.precedence,
+        })
+        .collect();
+
+    let mut warnings = Vec::new();
+    let project_instruction_count = files
+        .iter()
+        .filter(|file| file.loaded && file.kind == "project_instructions")
+        .count();
+    if project_instruction_count > 1 {
+        warnings.push("multiple_project_instruction_files_loaded".to_string());
+    }
+
+    StatusContextReport {
+        working_dir: working_dir
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "unknown".to_string()),
+        files,
+        warnings,
     }
 }
 
@@ -903,5 +969,48 @@ mod tests {
             .providers
             .iter()
             .any(|provider| provider.id == "anthropic-api"));
+    }
+
+    #[test]
+    fn status_report_includes_context_files_hashes_and_conflict_warnings() {
+        let _guard = crate::storage::lock_test_env();
+        let prev_home = std::env::var_os("JCODE_HOME");
+        let temp = tempfile::TempDir::new().unwrap();
+        crate::env::set_var("JCODE_HOME", temp.path());
+
+        let project_dir = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir_all(project_dir.path().join(".git")).unwrap();
+        std::fs::write(project_dir.path().join("AGENTS.md"), "root rules").unwrap();
+        std::fs::write(project_dir.path().join("Agent.md"), "persona rules").unwrap();
+
+        let report = build_status_report_for_working_dir(
+            &ProviderChoice::AnthropicApi,
+            None,
+            Some(project_dir.path()),
+        );
+
+        assert_eq!(report.context.working_dir, project_dir.path().display().to_string());
+        assert!(report
+            .context
+            .files
+            .iter()
+            .any(|file| file.label == "Project Instructions (AGENTS.md)"
+                && file.content_hash.as_deref().is_some_and(|hash| hash.len() == 16)
+                && file.cache_key.as_deref().is_some_and(|key| key.contains("context-v1"))));
+        assert!(report
+            .context
+            .files
+            .iter()
+            .any(|file| file.label == "Project Instructions (Agent.md)"));
+        assert!(report
+            .context
+            .warnings
+            .contains(&"multiple_project_instruction_files_loaded".to_string()));
+
+        if let Some(prev_home) = prev_home {
+            crate::env::set_var("JCODE_HOME", prev_home);
+        } else {
+            crate::env::remove_var("JCODE_HOME");
+        }
     }
 }

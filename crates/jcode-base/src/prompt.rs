@@ -109,6 +109,49 @@ pub struct ContextInfo {
     pub total_chars: usize,
 }
 
+/// Metadata for a context file that participates in prompt construction or
+/// status reporting. The content itself is intentionally omitted so callers can
+/// expose hashes and paths without leaking instructions into logs/UI by default.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextFileInfo {
+    pub kind: String,
+    pub scope: String,
+    pub label: String,
+    pub path: PathBuf,
+    pub loaded: bool,
+    pub chars: Option<usize>,
+    pub content_hash: Option<String>,
+    pub cache_key: Option<String>,
+    pub precedence: usize,
+}
+
+#[derive(Debug, Clone)]
+struct ContextFileSpec {
+    kind: &'static str,
+    scope: &'static str,
+    label: String,
+    path: PathBuf,
+    precedence: usize,
+}
+
+impl ContextFileSpec {
+    fn new(
+        kind: &'static str,
+        scope: &'static str,
+        label: impl Into<String>,
+        path: PathBuf,
+        precedence: usize,
+    ) -> Self {
+        Self {
+            kind,
+            scope,
+            label: label.into(),
+            path,
+            precedence,
+        }
+    }
+}
+
 impl ContextInfo {
     /// Rough estimate of tokens (chars / 4 is a common approximation)
     pub fn estimated_tokens(&self) -> usize {
@@ -632,43 +675,160 @@ fn gpu_summary() -> Option<String> {
     }
 }
 
-/// Load AGENTS.md files from a specific working directory
+/// Discover prompt/context files from a working directory without returning file
+/// contents. This is used by `/status --json` and by the prompt loader so status
+/// stays honest about the same files that can affect behavior.
+pub fn discover_context_files_from_dir(working_dir: Option<&Path>) -> Vec<ContextFileInfo> {
+    let mut specs = Vec::new();
+    let project_dir = working_dir.unwrap_or(Path::new("."));
+    let mut precedence = 0usize;
+
+    for dir in project_context_dirs(project_dir) {
+        for name in ["AGENTS.md", "Agent.md", "JCODE.md"] {
+            precedence += 1;
+            specs.push(ContextFileSpec::new(
+                "project_instructions",
+                "project",
+                format!("Project Instructions ({name})"),
+                dir.join(name),
+                precedence,
+            ));
+        }
+    }
+
+    if let Ok(global_agents_md) = crate::storage::user_home_path("AGENTS.md") {
+        precedence += 1;
+        specs.push(ContextFileSpec::new(
+            "global_instructions",
+            "global",
+            "Global Instructions (~/.AGENTS.md)",
+            global_agents_md,
+            precedence,
+        ));
+    }
+
+    precedence += 1;
+    specs.push(ContextFileSpec::new(
+        "prompt_overlay",
+        "project",
+        "Project Prompt Overlay (.jcode/prompt-overlay.md)",
+        project_dir.join(".jcode").join("prompt-overlay.md"),
+        precedence,
+    ));
+
+    if let Ok(global_overlay) = crate::storage::jcode_dir().map(|dir| dir.join("prompt-overlay.md"))
+    {
+        precedence += 1;
+        specs.push(ContextFileSpec::new(
+            "prompt_overlay",
+            "global",
+            "Global Prompt Overlay (~/.jcode/prompt-overlay.md)",
+            global_overlay,
+            precedence,
+        ));
+    }
+
+    precedence += 1;
+    specs.push(ContextFileSpec::new(
+        "preferred_tools",
+        "project",
+        "Project Preferred Tools (.jcode/preferred-tools.md)",
+        project_dir.join(".jcode").join("preferred-tools.md"),
+        precedence,
+    ));
+
+    if let Ok(global_preferred_tools) =
+        crate::storage::jcode_dir().map(|dir| dir.join("preferred-tools.md"))
+    {
+        precedence += 1;
+        specs.push(ContextFileSpec::new(
+            "preferred_tools",
+            "global",
+            "Global Preferred Tools (~/.jcode/preferred-tools.md)",
+            global_preferred_tools,
+            precedence,
+        ));
+    }
+
+    specs
+        .into_iter()
+        .filter_map(context_file_info_from_spec)
+        .collect()
+}
+
+fn project_context_dirs(project_dir: &Path) -> Vec<PathBuf> {
+    let canonical = std::fs::canonicalize(project_dir).unwrap_or_else(|_| project_dir.to_path_buf());
+    let mut dirs = Vec::new();
+    let mut current = Some(canonical.as_path());
+
+    while let Some(dir) = current {
+        dirs.push(dir.to_path_buf());
+        if dir.join(".git").exists() {
+            break;
+        }
+        current = dir.parent();
+    }
+
+    dirs.reverse();
+    dirs
+}
+
+fn context_file_info_from_spec(spec: ContextFileSpec) -> Option<ContextFileInfo> {
+    let content = std::fs::read_to_string(&spec.path).ok()?;
+    let chars = content.len();
+    let content_hash = stable_context_hash(&content);
+    let cache_key = format!(
+        "context-v1:{}:{}:{}",
+        spec.kind,
+        spec.path.display(),
+        content_hash
+    );
+
+    Some(ContextFileInfo {
+        kind: spec.kind.to_string(),
+        scope: spec.scope.to_string(),
+        label: spec.label,
+        path: spec.path,
+        loaded: true,
+        chars: Some(chars),
+        content_hash: Some(content_hash),
+        cache_key: Some(cache_key),
+        precedence: spec.precedence,
+    })
+}
+
+fn stable_context_hash(content: &str) -> String {
+    // FNV-1a 64-bit: tiny, deterministic, dependency-free, good enough for a
+    // cache invalidation key. This is not a security boundary.
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in content.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// Load AGENTS.md/Agent.md/JCODE.md files from a specific working directory.
 pub fn load_agents_md_files_from_dir(working_dir: Option<&Path>) -> (Option<String>, ContextInfo) {
     let mut contents = vec![];
     let mut info = ContextInfo::default();
 
-    // Helper to load a file if it exists, returns (formatted_content, raw_size)
-    let load_file = |path: &Path, label: &str| -> Option<(String, usize)> {
-        if path.exists() {
-            std::fs::read_to_string(path).ok().map(|content| {
-                let raw_size = content.len();
-                let formatted = format!("# {}\n\n{}", label, content.trim());
-                (formatted, raw_size)
-            })
-        } else {
-            None
-        }
-    };
-
-    // Project-level files (from specified working directory or current directory)
-    let project_dir = working_dir.unwrap_or(Path::new("."));
-    if let Some((content, size)) = load_file(
-        &project_dir.join("AGENTS.md"),
-        "Project Instructions (AGENTS.md)",
-    ) {
-        info.has_project_agents_md = true;
-        info.project_agents_md_chars = size;
-        contents.push(content);
-    }
-
-    // Home directory files
-    if let Ok(global_agents_md) = crate::storage::user_home_path("AGENTS.md")
-        && let Some((content, size)) =
-            load_file(&global_agents_md, "Global Instructions (~/.AGENTS.md)")
+    for file in discover_context_files_from_dir(working_dir)
+        .into_iter()
+        .filter(|file| file.kind == "project_instructions" || file.kind == "global_instructions")
     {
-        info.has_global_agents_md = true;
-        info.global_agents_md_chars = size;
-        contents.push(content);
+        if let Ok(content) = std::fs::read_to_string(&file.path) {
+            let raw_size = content.len();
+            let formatted = format!("# {}\n\n{}", file.label, content.trim());
+            if file.kind == "project_instructions" {
+                info.has_project_agents_md = true;
+                info.project_agents_md_chars += raw_size;
+            } else {
+                info.has_global_agents_md = true;
+                info.global_agents_md_chars += raw_size;
+            }
+            contents.push(formatted);
+        }
     }
 
     if contents.is_empty() {

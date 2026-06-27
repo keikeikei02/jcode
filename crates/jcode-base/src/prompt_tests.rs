@@ -68,6 +68,80 @@ fn test_load_agents_md_files_uses_sandboxed_global_files() {
 }
 
 #[test]
+fn test_load_agents_md_files_includes_agent_md_aliases_from_project_tree() {
+    let _guard = crate::storage::lock_test_env();
+    let prev_home = std::env::var_os("JCODE_HOME");
+    let temp = tempfile::TempDir::new().unwrap();
+    crate::env::set_var("JCODE_HOME", temp.path());
+
+    let project_dir = tempfile::TempDir::new().unwrap();
+    std::fs::create_dir_all(project_dir.path().join(".git")).unwrap();
+    std::fs::write(project_dir.path().join("AGENTS.md"), "root agent rules").unwrap();
+    std::fs::create_dir_all(project_dir.path().join("workspace/seat")).unwrap();
+    std::fs::write(
+        project_dir.path().join("workspace/seat/Agent.md"),
+        "seat-local persona",
+    )
+    .unwrap();
+
+    let (content, info) =
+        load_agents_md_files_from_dir(Some(&project_dir.path().join("workspace/seat")));
+    let content = content.expect("project instructions content");
+
+    assert!(info.has_project_agents_md);
+    assert!(content.contains("root agent rules"));
+    assert!(content.contains("seat-local persona"));
+
+    if let Some(prev_home) = prev_home {
+        crate::env::set_var("JCODE_HOME", prev_home);
+    } else {
+        crate::env::remove_var("JCODE_HOME");
+    }
+}
+
+#[test]
+fn test_discover_context_files_reports_hashes_and_cache_keys() {
+    let _guard = crate::storage::lock_test_env();
+    let prev_home = std::env::var_os("JCODE_HOME");
+    let temp = tempfile::TempDir::new().unwrap();
+    crate::env::set_var("JCODE_HOME", temp.path());
+
+    let project_dir = tempfile::TempDir::new().unwrap();
+    std::fs::create_dir_all(project_dir.path().join(".git")).unwrap();
+    std::fs::write(project_dir.path().join("Agent.md"), "project agent").unwrap();
+    std::fs::create_dir_all(project_dir.path().join(".jcode")).unwrap();
+    std::fs::write(
+        project_dir.path().join(".jcode/prompt-overlay.md"),
+        "project overlay",
+    )
+    .unwrap();
+
+    let files = discover_context_files_from_dir(Some(project_dir.path()));
+
+    let agent = files
+        .iter()
+        .find(|file| file.label == "Project Instructions (Agent.md)")
+        .expect("Agent.md metadata");
+    assert!(agent.loaded);
+    assert_eq!(agent.chars, Some("project agent".len()));
+    assert!(agent.content_hash.as_deref().is_some_and(|hash| hash.len() == 16));
+    assert!(agent
+        .cache_key
+        .as_deref()
+        .is_some_and(|key| key.contains("project_instructions")));
+
+    assert!(files
+        .iter()
+        .any(|file| file.label == "Project Prompt Overlay (.jcode/prompt-overlay.md)"));
+
+    if let Some(prev_home) = prev_home {
+        crate::env::set_var("JCODE_HOME", prev_home);
+    } else {
+        crate::env::remove_var("JCODE_HOME");
+    }
+}
+
+#[test]
 fn test_session_context_includes_time_timezone_and_system_info() {
     let context = build_session_context(None);
     assert!(context.contains("# Session Context"));
