@@ -35,6 +35,20 @@ case "$profile" in
     ;;
 esac
 
+# Keep the embedded `jcode --version` metadata in sync with the commit being
+# installed. `jcode-build-meta` intentionally does not watch `.git` mtimes for
+# incremental-build performance, but it does rerun when these env values change.
+if command -v git >/dev/null 2>&1; then
+  if git -C "$repo_root" rev-parse --git-dir >/dev/null 2>&1; then
+    if [[ -z "${JCODE_BUILD_GIT_HASH:-}" ]]; then
+      export JCODE_BUILD_GIT_HASH="$(git -C "$repo_root" rev-parse --short HEAD 2>/dev/null || true)"
+    fi
+    if [[ -z "${JCODE_BUILD_GIT_DATE:-}" ]]; then
+      export JCODE_BUILD_GIT_DATE="$(git -C "$repo_root" log -1 --format=%ci 2>/dev/null || true)"
+    fi
+  fi
+fi
+
 cargo build --profile "$profile" --manifest-path "$repo_root/Cargo.toml"
 bin="$repo_root/target/$profile/jcode"
 
