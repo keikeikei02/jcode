@@ -651,8 +651,9 @@ impl RouteSelection {
     pub fn routed_model_spec(&self) -> String {
         let model = self.model.trim();
         match &self.runtime_key {
-            RuntimeKey::ClaudeOAuth => format!("claude-oauth:{model}"),
-            RuntimeKey::AnthropicApiKey => format!("claude-api:{model}"),
+            // Anthropic OAuth/subscription routing is disabled in this fork.
+            // Stale serialized route selections fail closed to the API-key path.
+            RuntimeKey::ClaudeOAuth | RuntimeKey::AnthropicApiKey => format!("claude-api:{model}"),
             RuntimeKey::OpenAIOAuth => format!("openai-oauth:{model}"),
             RuntimeKey::OpenAIApiKey => format!("openai-api:{model}"),
             RuntimeKey::OpenAiCompatible {

@@ -363,7 +363,10 @@ mod tests {
         );
         // Anthropic OAuth is disabled.
         assert_eq!(cli_provider_arg_for_session_key("claude-oauth"), None);
-        assert_eq!(cli_provider_arg_for_session_key("claude"), Some("anthropic-api"));
+        assert_eq!(
+            cli_provider_arg_for_session_key("claude"),
+            Some("anthropic-api")
+        );
         // OpenAI variants.
         assert_eq!(
             cli_provider_arg_for_session_key("openai-oauth"),

@@ -3,8 +3,7 @@ use crate::auth::{AuthState, AuthStatus};
 use super::pricing::cheapness_for_route;
 use super::{
     ALL_OPENAI_MODELS, AccountModelAvailabilityState, ModelRoute, MultiProvider, Provider,
-    anthropic_api_key_route_availability, anthropic_oauth_route_availability, bedrock,
-    build_anthropic_oauth_route, build_copilot_route, build_openai_api_key_route,
+    anthropic_api_key_route_availability, bedrock, build_copilot_route, build_openai_api_key_route,
     build_openai_oauth_route, build_openrouter_auto_route, build_openrouter_endpoint_route,
     build_openrouter_fallback_provider_route, configured_standard_openrouter_profile_routes,
     copilot, dedupe_model_routes, direct_openai_compatible_profile_routes,
@@ -146,36 +145,18 @@ pub fn append_simplified_anthropic_model_routes(
     auth: &AuthStatus,
 ) {
     let model = model.into();
-    if auth.anthropic.has_oauth {
-        routes.push(ModelRoute {
-            model: model.clone(),
-            provider: "Anthropic".to_string(),
-            api_method: "claude-oauth".to_string(),
-            available: true,
-            detail: String::new(),
-            cheapness: None,
-        });
-    }
-    if auth.anthropic.has_api_key {
-        routes.push(ModelRoute {
-            model: model.clone(),
-            provider: "Anthropic".to_string(),
-            api_method: "claude-api".to_string(),
-            available: true,
-            detail: String::new(),
-            cheapness: None,
-        });
-    }
-    if !auth.anthropic.has_oauth && !auth.anthropic.has_api_key {
-        routes.push(ModelRoute {
-            model,
-            provider: "Anthropic".to_string(),
-            api_method: "claude-oauth".to_string(),
-            available: false,
-            detail: "no credentials".to_string(),
-            cheapness: None,
-        });
-    }
+    routes.push(ModelRoute {
+        model,
+        provider: "Anthropic".to_string(),
+        api_method: "claude-api".to_string(),
+        available: auth.anthropic.has_api_key,
+        detail: if auth.anthropic.has_api_key {
+            String::new()
+        } else {
+            "ANTHROPIC_API_KEY not set".to_string()
+        },
+        cheapness: None,
+    });
 }
 
 /// Per-build statistics for the OpenRouter section of route construction,
@@ -289,11 +270,12 @@ pub(super) fn multiprovider_model_routes(provider: &MultiProvider) -> Vec<ModelR
     routes
 }
 
-/// Anthropic models via OAuth and/or API key.
+/// Anthropic models via direct API key. Claude OAuth/subscription-token routes
+/// are intentionally not exposed by the picker in this fork.
 fn append_anthropic_routes(
     provider: &MultiProvider,
     routes: &mut Vec<ModelRoute>,
-    has_oauth: bool,
+    _has_oauth: bool,
     has_api_key: bool,
 ) {
     let anthropic_models = if let Some(anthropic) = provider.anthropic_provider() {
@@ -305,40 +287,19 @@ fn append_anthropic_routes(
     };
 
     for model in anthropic_models {
-        let (available, detail) = if has_oauth && !has_api_key {
-            anthropic_oauth_route_availability(&model)
+        let (available, detail) = if has_api_key {
+            anthropic_api_key_route_availability(&model)
         } else {
-            (true, String::new())
+            (false, "ANTHROPIC_API_KEY not set".to_string())
         };
-
-        if has_oauth {
-            routes.push(build_anthropic_oauth_route(
-                &model,
-                available,
-                detail.clone(),
-            ));
-        }
-        if has_api_key {
-            let (ak_available, ak_detail) = anthropic_api_key_route_availability(&model);
-            routes.push(ModelRoute {
-                model: model.to_string(),
-                provider: "Anthropic".to_string(),
-                api_method: "claude-api".to_string(),
-                available: ak_available,
-                detail: ak_detail,
-                cheapness: cheapness_for_route(&model, "Anthropic", "claude-api"),
-            });
-        }
-        if !has_oauth && !has_api_key {
-            routes.push(ModelRoute {
-                model: model.to_string(),
-                provider: "Anthropic".to_string(),
-                api_method: "claude-oauth".to_string(),
-                available: false,
-                detail: "no credentials".to_string(),
-                cheapness: cheapness_for_route(&model, "Anthropic", "claude-oauth"),
-            });
-        }
+        routes.push(ModelRoute {
+            model: model.to_string(),
+            provider: "Anthropic".to_string(),
+            api_method: "claude-api".to_string(),
+            available,
+            detail,
+            cheapness: cheapness_for_route(&model, "Anthropic", "claude-api"),
+        });
     }
 }
 
@@ -798,28 +759,20 @@ pub fn remote_model_routes_fallback(
         let mut added_any = false;
 
         if provider_for_model(model) == Some("claude") {
-            if auth.anthropic.has_oauth {
-                let (available, detail) = anthropic_oauth_route_availability(model);
-                routes.push(build_anthropic_oauth_route(model, available, detail));
-                added_any = true;
-            }
-            // An Anthropic API key is an equally valid direct route. Without
-            // this, a model that only reaches the picker via the names-only
-            // fallback path (e.g. a newly released model whose detailed route
-            // frame was oversized) shows an OAuth route but silently loses its
-            // API-key route even though the key works.
-            if auth.anthropic.has_api_key {
-                let (available, detail) = anthropic_api_key_route_availability(model);
-                routes.push(ModelRoute {
-                    model: model.clone(),
-                    provider: "Anthropic".to_string(),
-                    api_method: "claude-api".to_string(),
-                    available,
-                    detail,
-                    cheapness: cheapness_for_route(model, "Anthropic", "claude-api"),
-                });
-                added_any = true;
-            }
+            let (available, detail) = if auth.anthropic.has_api_key {
+                anthropic_api_key_route_availability(model)
+            } else {
+                (false, "ANTHROPIC_API_KEY not set".to_string())
+            };
+            routes.push(ModelRoute {
+                model: model.clone(),
+                provider: "Anthropic".to_string(),
+                api_method: "claude-api".to_string(),
+                available,
+                detail,
+                cheapness: cheapness_for_route(model, "Anthropic", "claude-api"),
+            });
+            added_any = true;
         }
 
         if jcode_provider_core::model_id::matches_known_model(model, ALL_OPENAI_MODELS) {
@@ -1140,12 +1093,12 @@ mod tests {
     }
 
     #[test]
-    fn simplified_anthropic_routes_preserve_oauth_vs_api_key_state_space() {
+    fn simplified_anthropic_routes_are_api_key_only() {
         for (has_oauth, has_api_key, expected_methods) in [
-            (true, false, vec!["claude-oauth"]),
+            (true, false, vec!["claude-api"]),
             (false, true, vec!["claude-api"]),
-            (true, true, vec!["claude-oauth", "claude-api"]),
-            (false, false, vec!["claude-oauth"]),
+            (true, true, vec!["claude-api"]),
+            (false, false, vec!["claude-api"]),
         ] {
             let auth = AuthStatus {
                 anthropic: ProviderAuth {
@@ -1181,10 +1134,7 @@ mod tests {
                 "oauth={has_oauth} api={has_api_key}"
             );
             assert!(routes.iter().all(|route| route.provider == "Anthropic"));
-            assert_eq!(
-                routes.iter().all(|route| route.available),
-                has_oauth || has_api_key
-            );
+            assert_eq!(routes.iter().all(|route| route.available), has_api_key);
         }
     }
 

@@ -1,6 +1,6 @@
 # Jcode Fork Policy
 
-Status: local fork policy  
+Status: local fork policy
 Owner intent: keep this fork deterministic, low-latency, and free of Anthropic OAuth routing.
 
 ## Goals
@@ -68,4 +68,3 @@ cargo check -p jcode-provider-core
 4. Read-only `/advisor`.
 5. Harness profiles.
 6. KC cache/context preprocessor.
-

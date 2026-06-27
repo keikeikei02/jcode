@@ -9,8 +9,8 @@
 //!
 //! | concept              | runtime env (`JCODE_RUNTIME_PROVIDER`) | route / stable-id    | CLI `--provider` | model prefix     |
 //! |----------------------|----------------------------------------|----------------------|------------------|------------------|
-//! | Claude, OAuth        | `claude`                               | `claude-oauth`       | `claude`         | `claude-oauth:`  |
-//! | Claude, API key      | `claude-api`                           | `anthropic-api-key`  | `anthropic-api`  | `claude-api:`    |
+//! | Claude, OAuth (disabled) | —                                  | `claude-oauth` (stale) | —              | —                |
+//! | Claude, API key      | `claude` / `claude-api`                | `anthropic-api-key`  | `anthropic-api`  | `claude-api:`    |
 //! | OpenAI, OAuth        | `openai`                               | `openai-oauth`       | `openai`         | `openai-oauth:`  |
 //! | OpenAI, API key      | `openai-api`                           | `openai-api-key`     | `openai-api`     | `openai-api:`    |
 //!
@@ -122,8 +122,8 @@ impl AuthRoute {
     /// providers treat as "auto" (no explicit OAuth-vs-API pin).
     ///
     /// A single trailing `:` is tolerated so callers can pass a model prefix
-    /// such as `claude-oauth:` directly. Full prefixed model specs
-    /// (`claude-oauth:model`) are *not* parsed here; resolve the prefix with
+    /// such as `openai-oauth:` directly. Full prefixed model specs
+    /// (`openai-oauth:model`) are *not* parsed here; resolve the prefix with
     /// `explicit_model_provider_prefix` first.
     pub fn parse(token: &str) -> Option<Self> {
         let token = token.trim().strip_suffix(':').unwrap_or(token.trim());
@@ -164,8 +164,9 @@ impl AuthRoute {
     /// model-prefix vocabulary `claude:` / `anthropic:` / `openai:` mean "route
     /// to this provider but keep the current credential (auto)", so they do NOT
     /// pin a credential and return `None` here. Only the explicit credential
-    /// prefixes (`claude-oauth:`, `claude-api:`, `openai-oauth:`, `openai-api:`,
-    /// and their stable-id spellings) pin one.
+    /// prefixes (`claude-api:`, `openai-oauth:`, `openai-api:`, and their
+    /// stable-id spellings) pin one. The stale `claude-oauth:` prefix is
+    /// intentionally not parsed as a usable route in this fork.
     ///
     /// A single trailing `:` is tolerated so callers can pass the raw prefix.
     pub fn parse_explicit_credential_prefix(prefix: &str) -> Option<Self> {

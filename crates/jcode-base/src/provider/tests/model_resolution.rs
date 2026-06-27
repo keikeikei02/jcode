@@ -495,7 +495,7 @@ fn test_session_route_restore_request_matrix_preserves_runtime_identity() {
             "claude-sonnet-4-6",
             Some("claude"),
             Some("claude-oauth"),
-            "claude-oauth:claude-sonnet-4-6",
+            "claude-api:claude-sonnet-4-6",
         ),
         (
             "claude-sonnet-4-6",
@@ -607,7 +607,9 @@ fn test_openrouter_and_compatible_profile_transition_invariants() {
             .expect("NVIDIA NIM model should be selectable");
         assert_eq!(provider.model(), "nvidia/llama-3.1-nemotron-ultra-253b-v1");
         assert!(Arc::ptr_eq(
-            &provider.openrouter_provider().expect("real OpenRouter remains"),
+            &provider
+                .openrouter_provider()
+                .expect("real OpenRouter remains"),
             &openrouter
         ));
         assert_eq!(
@@ -706,7 +708,9 @@ fn test_forced_openrouter_treats_claude_like_model_as_provider_local() {
                             cursor: RwLock::new(None),
                             bedrock: RwLock::new(None),
                             openrouter: RwLock::new(Some(openrouter)),
-                            openai_compatible_profiles: RwLock::new(std::collections::HashMap::new()),
+                            openai_compatible_profiles: RwLock::new(
+                                std::collections::HashMap::new(),
+                            ),
                             active_openai_compatible_profile: RwLock::new(None),
                             active: RwLock::new(ActiveProvider::OpenRouter),
                             use_claude_cli: false,
@@ -750,7 +754,9 @@ fn test_forced_openrouter_preserves_custom_at_sign_model_ids() {
                             cursor: RwLock::new(None),
                             bedrock: RwLock::new(None),
                             openrouter: RwLock::new(Some(openrouter)),
-                            openai_compatible_profiles: RwLock::new(std::collections::HashMap::new()),
+                            openai_compatible_profiles: RwLock::new(
+                                std::collections::HashMap::new(),
+                            ),
                             active_openai_compatible_profile: RwLock::new(None),
                             active: RwLock::new(ActiveProvider::OpenRouter),
                             use_claude_cli: false,
@@ -797,7 +803,9 @@ fn test_config_default_provider_openai_compatible_keeps_gpt_model_provider_local
                             cursor: RwLock::new(None),
                             bedrock: RwLock::new(None),
                             openrouter: RwLock::new(Some(openrouter)),
-                            openai_compatible_profiles: RwLock::new(std::collections::HashMap::new()),
+                            openai_compatible_profiles: RwLock::new(
+                                std::collections::HashMap::new(),
+                            ),
                             active_openai_compatible_profile: RwLock::new(None),
                             active: RwLock::new(ActiveProvider::OpenRouter),
                             use_claude_cli: false,
@@ -847,7 +855,9 @@ fn test_custom_compatible_model_routes_do_not_request_openrouter_rewrite() {
                             cursor: RwLock::new(None),
                             bedrock: RwLock::new(None),
                             openrouter: RwLock::new(Some(openrouter)),
-                            openai_compatible_profiles: RwLock::new(std::collections::HashMap::new()),
+                            openai_compatible_profiles: RwLock::new(
+                                std::collections::HashMap::new(),
+                            ),
                             active_openai_compatible_profile: RwLock::new(None),
                             active: RwLock::new(ActiveProvider::OpenRouter),
                             use_claude_cli: false,
@@ -1042,7 +1052,7 @@ fn test_openai_auth_mode_prefixed_model_switch_changes_credentials() {
 }
 
 #[test]
-fn test_anthropic_auth_mode_prefixed_model_switch_changes_credentials() {
+fn test_anthropic_auth_mode_prefixed_model_switch_is_api_key_only() {
     with_clean_provider_test_env(|| {
         crate::env::set_var("ANTHROPIC_API_KEY", "sk-ant-test-api-key");
         crate::auth::claude::upsert_account(crate::auth::claude::AnthropicAccount {
@@ -1054,7 +1064,7 @@ fn test_anthropic_auth_mode_prefixed_model_switch_changes_credentials() {
             subscription_type: Some("max".to_string()),
             scopes: vec!["user:inference".to_string()],
         })
-        .expect("save Claude OAuth account");
+        .expect("save stale Claude OAuth account");
 
         let anthropic = Arc::new(anthropic::AnthropicProvider::new());
         let provider = MultiProvider {
@@ -1080,19 +1090,23 @@ fn test_anthropic_auth_mode_prefixed_model_switch_changes_credentials() {
         assert_eq!(
             rt.block_on(anthropic.test_access_token_and_oauth_mode())
                 .expect("default token"),
-            ("oauth-access-token".to_string(), true),
-            "default (Auto) Anthropic credentials prefer OAuth/subscription when an \
-             OAuth account is available, matching the canonical OAuth-first Auto \
-             behavior shared with the OpenAI provider and resolve_dual_credential_auth"
+            ("sk-ant-test-api-key".to_string(), false),
+            "default (Auto) Anthropic credentials use the API-key path even when a stale Claude OAuth account is available"
         );
 
-        provider
+        let oauth_err = provider
             .set_model("claude-oauth:claude-opus-4-6")
-            .expect("OAuth route should select Claude OAuth credentials");
+            .expect_err("Anthropic OAuth route should be disabled");
+        assert!(
+            oauth_err
+                .to_string()
+                .contains("Anthropic OAuth model prefixes are disabled"),
+            "unexpected error: {oauth_err:#}"
+        );
         assert_eq!(
             rt.block_on(anthropic.test_access_token_and_oauth_mode())
-                .expect("oauth token"),
-            ("oauth-access-token".to_string(), true)
+                .expect("still api token"),
+            ("sk-ant-test-api-key".to_string(), false)
         );
 
         provider
@@ -1110,14 +1124,23 @@ fn test_anthropic_auth_mode_prefixed_model_switch_changes_credentials() {
 fn test_config_default_provider_anthropic_api_pins_api_credential() {
     use jcode_provider_core::{Provider, ResolvedCredential};
     // A config `default_provider = "anthropic-api"` is a routing decision that
-    // also pins the OAuth-vs-API credential. Applying the default at startup
-    // must leave the provider on the API-key route so the header auth tag and
-    // model picker report "API Key", not the Auto/OAuth fallback.
-    for (default_provider, expected, expect_oauth) in [
-        ("anthropic-api", ResolvedCredential::ApiKey, false),
-        ("claude-api", ResolvedCredential::ApiKey, false),
-        ("claude", ResolvedCredential::Oauth, true),
-        ("anthropic", ResolvedCredential::Oauth, true),
+    // also pins the API-key credential. Bare `claude` / `anthropic` remain
+    // unpinned, but Anthropic Auto is still API-key-only in this fork.
+    for (default_provider, expected, expect_oauth, expected_explicit) in [
+        (
+            "anthropic-api",
+            ResolvedCredential::ApiKey,
+            false,
+            Some(ResolvedCredential::ApiKey),
+        ),
+        (
+            "claude-api",
+            ResolvedCredential::ApiKey,
+            false,
+            Some(ResolvedCredential::ApiKey),
+        ),
+        ("claude", ResolvedCredential::ApiKey, false, None),
+        ("anthropic", ResolvedCredential::ApiKey, false, None),
     ] {
         with_clean_provider_test_env(|| {
             crate::env::set_var("ANTHROPIC_API_KEY", "sk-ant-test-api-key");
@@ -1130,7 +1153,7 @@ fn test_config_default_provider_anthropic_api_pins_api_credential() {
                 subscription_type: Some("max".to_string()),
                 scopes: vec!["user:inference".to_string()],
             })
-            .expect("save Claude OAuth account");
+            .expect("save stale Claude OAuth account");
 
             let anthropic = Arc::new(anthropic::AnthropicProvider::new());
             let provider = MultiProvider {
@@ -1166,7 +1189,7 @@ fn test_config_default_provider_anthropic_api_pins_api_credential() {
             );
             assert_eq!(
                 provider.active_explicit_credential(),
-                (!expect_oauth).then_some(ResolvedCredential::ApiKey),
+                expected_explicit,
                 "default_provider '{default_provider}' explicit-pin visibility",
             );
             assert_eq!(
@@ -1270,12 +1293,14 @@ fn test_multi_provider_fork_switch_request_preserves_route_identity_state_space(
             forced_provider: None,
         };
 
-        provider
+        let oauth_err = provider
             .set_model("claude-oauth:claude-opus-4-6")
-            .expect("OAuth route should be selectable");
-        assert_eq!(
-            provider.fork_model_switch_request(provider.active_provider(), &provider.model()),
-            "claude-oauth:claude-opus-4-6"
+            .expect_err("Anthropic OAuth route should be disabled");
+        assert!(
+            oauth_err
+                .to_string()
+                .contains("Anthropic OAuth model prefixes are disabled"),
+            "unexpected error: {oauth_err:#}"
         );
         provider
             .set_model("claude-api:claude-opus-4-6")

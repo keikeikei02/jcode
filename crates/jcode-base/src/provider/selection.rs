@@ -126,7 +126,15 @@ impl MultiProvider {
         api_method: &str,
         provider_display: &str,
     ) -> DefaultModelSelection {
-        let api_method_kind = ModelRouteApiMethod::parse(api_method);
+        let api_method_trimmed = api_method.trim();
+        let api_method_kind = if matches!(
+            api_method_trimmed.to_ascii_lowercase().as_str(),
+            "claude-oauth" | "anthropic-oauth"
+        ) {
+            ModelRouteApiMethod::AnthropicApiKey
+        } else {
+            ModelRouteApiMethod::parse(api_method_trimmed)
+        };
         let profile_id = match &api_method_kind {
             ModelRouteApiMethod::OpenAiCompatible {
                 profile_id: Some(profile_id),
@@ -141,8 +149,10 @@ impl MultiProvider {
         };
         let model_spec = match &api_method_kind {
             ModelRouteApiMethod::Copilot => format!("copilot:{}", bare_name),
-            ModelRouteApiMethod::ClaudeOAuth => format!("claude-oauth:{}", bare_name),
-            ModelRouteApiMethod::AnthropicApiKey if provider_display == "Anthropic" => {
+            // Anthropic OAuth is disabled; any stale enum value fails closed to API key.
+            ModelRouteApiMethod::ClaudeOAuth | ModelRouteApiMethod::AnthropicApiKey
+                if provider_display == "Anthropic" =>
+            {
                 format!("claude-api:{}", bare_name)
             }
             ModelRouteApiMethod::Cursor => format!("cursor:{}", bare_name),
@@ -169,7 +179,7 @@ impl MultiProvider {
             ModelRouteApiMethod::ClaudeOAuth
                 if crate::provider::provider_for_model(bare_name) == Some("claude") =>
             {
-                Some("claude".to_string())
+                Some("claude-api".to_string())
             }
             ModelRouteApiMethod::OpenAIApiKey => Some("openai-api".to_string()),
             ModelRouteApiMethod::OpenAIOAuth => Some("openai".to_string()),
@@ -202,22 +212,26 @@ impl MultiProvider {
     /// - Legacy `/model` + login path: `claude` / `claude-api` / `openai` /
     ///   `openai-api`.
     /// - Structured model-route picker (`RouteSelection::stable_id`):
-    ///   `claude-oauth` / `anthropic-api-key` / `openai-oauth` /
-    ///   `openai-api-key`.
+    ///   `anthropic-api-key` / `openai-oauth` / `openai-api-key`. Stale
+    ///   `claude-oauth` keys are accepted only to fail closed to `claude-api`.
     ///
-    /// Both encode the same auth route; we fold the picker forms back onto the
-    /// canonical keys so a session whose `provider_key` is `anthropic-api-key`
-    /// (and whose `route_api_method` was not also persisted, e.g. inherited by a
-    /// child/forked session) still reconstructs the Anthropic API-key route
-    /// instead of falling through to Auto (which prefers OAuth).
+    /// We fold the picker forms back onto canonical keys so a session whose
+    /// `provider_key` is `anthropic-api-key` (and whose `route_api_method` was
+    /// not also persisted, e.g. inherited by a child/forked session) still
+    /// reconstructs the Anthropic API-key route.
     pub(crate) fn canonical_session_provider_key(provider_key: &str) -> &str {
+        let trimmed = provider_key.trim();
+        let normalized = trimmed.trim_end_matches(':').to_ascii_lowercase();
+        if matches!(normalized.as_str(), "claude-oauth" | "anthropic-oauth") {
+            return "claude-api";
+        }
         // Fold any dual-auth (Anthropic/OpenAI OAuth-vs-API) alias onto its
         // canonical session key via the single shared parser, so this never
         // drifts from the route/runtime vocabularies. Non-dual keys pass through.
-        if let Some(route) = jcode_provider_core::AuthRoute::parse(provider_key) {
+        if let Some(route) = jcode_provider_core::AuthRoute::parse(trimmed) {
             return route.session_provider_key();
         }
-        provider_key.trim()
+        trimmed
     }
 
     fn explicit_session_provider_key_for_model_request(model_request: &str) -> Option<String> {
@@ -225,6 +239,13 @@ impl MultiProvider {
         if let Some((prefix, rest)) = model_request.split_once(':') {
             let prefix = prefix.trim();
             if !prefix.is_empty() && !rest.trim().is_empty() {
+                let disabled_anthropic_oauth_prefix = matches!(
+                    prefix.to_ascii_lowercase().as_str(),
+                    "claude-oauth" | "anthropic-oauth"
+                );
+                if disabled_anthropic_oauth_prefix {
+                    return Some("claude-api".to_string());
+                }
                 // Dual-auth (Anthropic/OpenAI) prefixes fold onto their canonical
                 // session key via the single shared parser.
                 if let Some(route) = jcode_provider_core::AuthRoute::parse(prefix) {
@@ -288,6 +309,15 @@ impl MultiProvider {
                 provider_name,
             )
         {
+            let canonical = Self::canonical_session_provider_key(previous_provider_key);
+            if canonical != previous_provider_key
+                && matches!(
+                    previous_provider_key.to_ascii_lowercase().as_str(),
+                    "claude-oauth" | "anthropic-oauth"
+                )
+            {
+                return Some(canonical.to_string());
+            }
             return Some(previous_provider_key.to_string());
         }
 
@@ -321,10 +351,7 @@ impl MultiProvider {
             return false;
         };
         match derived.as_str() {
-            "claude" => matches!(
-                provider_key,
-                "claude" | "claude-oauth" | "claude-api" | "anthropic"
-            ),
+            "claude" => matches!(provider_key, "claude" | "claude-api" | "anthropic"),
             "openai" => matches!(provider_key, "openai" | "openai-oauth" | "openai-api"),
             "openrouter" => {
                 provider_key == "openrouter"
@@ -370,9 +397,9 @@ impl MultiProvider {
             return model.to_string();
         };
         // Fold the structured-picker vocabulary (`anthropic-api-key`,
-        // `openai-oauth`, ...) onto the canonical keys so the OAuth-vs-API-key
-        // route survives even when only `provider_key` was persisted (e.g. a
-        // forked/child session that inherited it without `route_api_method`).
+        // `openai-oauth`, ...) onto canonical keys so the route survives even
+        // when only `provider_key` was persisted (e.g. a forked/child session
+        // that inherited it without `route_api_method`).
         let provider_key = Self::canonical_session_provider_key(provider_key);
 
         // Dual-auth keys map to their canonical model prefix via the single
@@ -413,9 +440,17 @@ impl MultiProvider {
             .map(str::trim)
             .filter(|api_method| !api_method.is_empty())
         {
+            if matches!(
+                api_method.to_ascii_lowercase().as_str(),
+                "claude-oauth" | "anthropic-oauth"
+            ) {
+                return format!("claude-api:{model}");
+            }
             match ModelRouteApiMethod::parse(api_method) {
-                ModelRouteApiMethod::ClaudeOAuth => return format!("claude-oauth:{model}"),
-                ModelRouteApiMethod::AnthropicApiKey => return format!("claude-api:{model}"),
+                // Anthropic OAuth is disabled; stale route ids fail closed to API key.
+                ModelRouteApiMethod::ClaudeOAuth | ModelRouteApiMethod::AnthropicApiKey => {
+                    return format!("claude-api:{model}");
+                }
                 ModelRouteApiMethod::OpenAIOAuth => return format!("openai-oauth:{model}"),
                 ModelRouteApiMethod::OpenAIApiKey => return format!("openai-api:{model}"),
                 ModelRouteApiMethod::OpenRouter => return format!("openrouter:{model}"),
@@ -457,7 +492,7 @@ impl MultiProvider {
         }
 
         // Accept the dual-auth `--provider` vocabulary (`anthropic-api`,
-        // `claude-api`, `openai-api`, `claude-oauth`, ...) in addition to the
+        // `claude-api`, `openai-api`, ...) in addition to the
         // bare provider hints. Without this, a config `default_provider =
         // "anthropic-api"` is rejected as "Unknown default_provider" and the
         // OAuth-vs-API routing decision it encodes is silently dropped.
@@ -528,8 +563,8 @@ mod tests {
                 "claude-opus-4-6",
                 "claude-oauth",
                 "Anthropic",
-                "claude-oauth:claude-opus-4-6",
-                Some("claude"),
+                "claude-api:claude-opus-4-6",
+                Some("claude-api"),
             ),
             (
                 "claude-opus-4-6",
@@ -579,7 +614,7 @@ mod tests {
                 "claude-oauth:claude-opus-4-6",
                 "Anthropic",
                 None,
-                Some("claude"),
+                Some("claude-api"),
             ),
             (
                 "cerebras:qwen-3-235b-a22b-instruct-2507",
@@ -624,7 +659,7 @@ mod tests {
             (
                 "claude-opus-4-6",
                 Some("claude"),
-                "claude-oauth:claude-opus-4-6",
+                "claude-api:claude-opus-4-6",
             ),
             (
                 "qwen-3-235b-a22b-instruct-2507",
@@ -663,9 +698,8 @@ mod tests {
         // The structured model-route picker persists `RuntimeKey::stable_id()`
         // values (`anthropic-api-key`, `openai-oauth`, ...). When a child/forked
         // session inherits only `provider_key` without `route_api_method`, the
-        // reconstruction helpers must still recover the exact OAuth-vs-API-key
-        // route instead of dropping to Auto (which prefers OAuth) and silently
-        // shifting an API-key user onto the subscription.
+        // reconstruction helpers must still recover the exact API-key/OpenAI
+        // route instead of dropping to Auto or reactivating stale Anthropic OAuth.
         for (model, provider_key, expected_request) in [
             (
                 "claude-opus-4-8",
@@ -675,7 +709,7 @@ mod tests {
             (
                 "claude-opus-4-8",
                 Some("claude-oauth"),
-                "claude-oauth:claude-opus-4-8",
+                "claude-api:claude-opus-4-8",
             ),
             ("gpt-5.5", Some("openai-api-key"), "openai-api:gpt-5.5"),
             ("gpt-5.5", Some("openai-oauth"), "openai-oauth:gpt-5.5"),
@@ -696,6 +730,12 @@ mod tests {
                 "Anthropic",
                 Some("anthropic-api-key"),
                 Some("anthropic-api-key"),
+            ),
+            (
+                "claude-opus-4-8",
+                "Anthropic",
+                Some("claude-oauth"),
+                Some("claude-api"),
             ),
             (
                 "gpt-5.5",
